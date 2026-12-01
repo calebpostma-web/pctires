@@ -1735,6 +1735,66 @@ const TIRES_101 = [
       </div>
     `,
   },
+  {
+    id: 'lt-pressure',
+    icon: '🛻',
+    title: 'LT Pressure',
+    blurb: 'P to LT swap calculator',
+    content: `
+      <h3>P-Metric Off, LT On</h3>
+      <p>An LT tire carries <strong>less</strong> than a P-metric tire at the same pressure. If the vehicle came on P-metric tires and LT tires are going on, the door-sticker pressure is too low. This works out the pressure to set.</p>
+
+      <div class="modal-row">
+        <label>Factory tire (door sticker)</label>
+        <select id="ltOeType" onchange="ltCalc()">
+          <option value="P">P-metric or no letters (265/60R20, P265/70R18)</option>
+          <option value="LT">LT (LT275/70R18)</option>
+        </select>
+      </div>
+      <div class="lt-p-only">
+      <div class="modal-row">
+        <label>Factory load index <span style="color:var(--muted);font-weight:400">(the 112 in 265/60R20 112H)</span></label>
+        <input type="number" id="ltLoadIndex" inputmode="numeric" min="70" max="130" placeholder="112" oninput="ltCalc()">
+      </div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px">
+        <div class="modal-row">
+          <label>Door psi front</label>
+          <input type="number" id="ltDoorF" style="width:100%;box-sizing:border-box" inputmode="decimal" placeholder="35" oninput="ltCalc()">
+        </div>
+        <div class="modal-row">
+          <label>Door psi rear</label>
+          <input type="number" id="ltDoorR" style="width:100%;box-sizing:border-box" inputmode="decimal" placeholder="35" oninput="ltCalc()">
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px">
+        <div class="modal-row">
+          <label>LT tire going on</label>
+          <input type="text" id="ltSize" style="width:100%;box-sizing:border-box" list="ltSizeList" autocapitalize="characters" autocomplete="off" placeholder="LT265/70R18" oninput="ltCalc()">
+          <datalist id="ltSizeList"></datalist>
+        </div>
+        <div class="modal-row">
+          <label>Load range</label>
+          <select id="ltRange" onchange="ltCalc()"><option value="">&mdash;</option></select>
+        </div>
+      </div>
+      </div>
+
+      <div id="ltResult"></div>
+
+      <h3>When This Applies</h3>
+      <ul>
+        <li><strong>Came on P-metric, getting LT:</strong> use this calculator. Most half-tons and SUVs.</li>
+        <li><strong>Came on LT, getting LT:</strong> use the door pressure. Most 3/4-ton and 1-ton trucks.</li>
+        <li><strong>Came on P-metric, getting P-metric:</strong> use the door pressure.</li>
+      </ul>
+      <p>Door psi boxes fill in from the scanned vehicle when there is one. <strong>Confirm them on the door jamb.</strong> Load range is on the sidewall (C, D, E or F).</p>
+
+      <div class="callout">
+        <div class="callout-title">Where the numbers come from</div>
+        LT-metric load/inflation table, single tire, 35 to 95 psi (tirepressure.com, spot-checked against Toyo's chart). Load index values from the standard chart. The 1.1 divide is the standard derate for P-metric tires on trucks and SUVs. Never run an LT tire under 35 psi.
+      </div>
+    `,
+  },
 ];
 
 /* ═══════════════════════════════════════════════════════════════
@@ -2280,10 +2340,168 @@ function openTopic(id) {
   // Scroll modal content to top whenever a topic opens
   const card = m.querySelector('.modal-card');
   if (card) card.scrollTop = 0;
+  if (id === 'lt-pressure') ltInit();
 }
 
 function closeTopic() {
   document.getElementById('topicModal').hidden = true;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   LT PRESSURE CALCULATOR  (Tires 101 tile: "LT Pressure")
+   For a vehicle that came on P-metric tires and is getting LT tires.
+   Self-contained: touches nothing else on this page.
+
+   Method (same as the tire makers' load/inflation guides):
+     1. Factory tire's load = its load index, in lb.
+     2. On a truck/SUV a P-metric tire is derated: divide by 1.1.
+     3. Find the lowest LT pressure whose table load meets that.
+   Step 1 assumes the factory tire is at full load-index capacity at
+   door pressure (true at 35 psi and up for standard-load tires).
+   Below that the real need is lower, so the answer errs HIGH.
+
+   LT_ROWS: single-tire loads (lb) at LT_PSI, per LT-metric size.
+   A letter after a value marks the max for that load range.
+   ═══════════════════════════════════════════════════════════════ */
+const LT_PSI = [35,40,45,50,55,60,65,70,75,80,95];
+const LT_ROWS = '175/75R14:955,1050,1140,1235C,,,,,,,;185/75R14:1040,1140,1240,1355C,,,,,,,;195/75R14:1115,1225,1330,1435C,1530,1625,1710D,,,,;195/75R15:1165,1280,1390,1520C,,,,,,,;205/60R18:1185,1300,1410,1520,1625,1725,1820D,,,,;205/70R14:1150,1265,1370,1475C,1580,1675,1765D,1870,1960,2040E,;205/70R15:1200,1320,1435,1565C,1650,1755,1875,1955,2050,2150E,;205/75R15:1260,1385,1500,1655C,1730,1840,1930D,,,,;205/80R16:1390,1495,1620,1765,1865,1985,2095,2210,2320,2405E,;215/65R16:1260,1380,1500,1655,1725,1835,1930D,,,,;215/70R14:1235,1355,1470,1610C,,,,,,,;215/70R16:1340,1475,1600,1765C,,,,,,,;215/75R14:1285,1415,1535,1655C,1765,1880,1985D,,,,;215/75R15:1345,1475,1605,1765C,1845,1960,2095D,,,,;215/80R15:1400,1535,1665,1820,1920,2040,2150D,2270,2385,2470E,;215/80R16:1455,1600,1735,1875,2000,2125,2270D,,,,;215/85R16:1495,1640,1785,1940C,2050,2180,2335D,2430,2550,2680E,3000F;225/65R17:1395,1530,1660,1820,1910,2030,2150D,,,,;225/70R16:1435,1575,1710,1875C,,,,,,,;225/70R17:1495,1640,1780,1930,2050,2175,2335D,2425,2545,2680E,;225/75R15:1445,1585,1720,1875C,1980,2105,2205D,,,,;225/75R16:1500,1650,1790,1940C,2060,2190,2335D,2440,2560,2680E,3000F;225/75R17:1565,1720,1865,2040,2145,2280,2405,2540,2670,2755E,;235/60R17:1375,1510,1640,1765,1890,2005,2150,2235,2345,2470E,;235/60R18:1475,1570,1705,1875,1965,2085,2205D,,,,;235/65R17:1490,1635,1775,1930,2045,2170,2270D,,,,;235/70R15:1465,1610,1750,1875C,2010,2140,2270D,2380,2500,2600E,;235/70R16:1525,1675,1820,1985C,2095,2225,2335D,,,,;235/75R15:1530,1680,1825,1985C,2100,2235,2335D,2490,2610,2755E,;235/75R16:1595,1750,1900,2095,2190,2325,2470,2590,2720,2835E,;235/75R18:1765,1890,2055,2205,2365,2510,2680,2795,2935,3085E,;235/80R17:1725,1895,2055,2270,2370,2515,2680,2805,2940,3085E,;235/85R16:1700,1870,2030,2205C,2335,2485,2625D,2765,2905,3045E,3415F;245/65R15:1450,1595,1730,1875C,,,,,,,;245/65R17:1575,1730,1875,2040C,2160,2295,2405D,2555,2685,2835E,;245/70R15:1560,1710,1860,2040C,,,,,,,;245/70R16:1620,1780,1935,2095C,2225,2365,2535D,2635,2765,2910E,;245/70R17:1690,1855,2010,2205C,2315,2460,2600D,2740,2875,3000E,;245/70R18:1750,1920,2085,2270,2400,2555,2680,2845,2985,3085E,;245/75R15:1635,1795,1950,2150C,2245,2385,2535D,,,,;245/75R16:1700,1870,2030,2205C,2335,2480,2625D,2765,2900,3045E,3415F;245/75R17:1770,1945,2110,2270,2430,2580,2755D,2875,3020,3195E,;255/55R18:1460,1605,1745,1875,2005,2135,2270D,,,,;255/60R18:1655,1765,1915,2095C,2205,2340,2470D,2610,2740,2835E,;255/65R17:1675,1840,1995,2150,2300,2445,2600D,,,,;255/65R18:1740,1910,2070,2270,2385,2535,2680,2825,2965,3085E,;255/70R15:1655,1815,1970,2150C,2270,2410,2535D,,,,;255/70R16:1720,1890,2050,2205C,2360,2510,2680D,2795,2930,3085E,;255/70R17:1790,1965,2130,2335C,2455,2610,2755,2905,3050,3195E,;255/70R18:1855,2035,2210,2405,2545,2705,2835D,,,,;255/75R15:1730,1900,2065,2270C,,,,,,,;255/75R17:1870,2055,2230,2405C,,,,,,,;255/80R17:1945,2135,2320,2535C,2670,2835,3000,3065,3130,3195E,;255/85R16:1920,2110,2290,2470C,2635,2805,3000D,3120,3275,3415E,;265/50R20:1520,1655,1795,1930,2065,2195,2335,2445,2565,2680E,;265/60R18:1695,1865,2025,2205,2330,2475,2600D,2755,2895,3000E,;265/60R20:1825,2000,2175,2335C,2500,2660,2835,2960,3110,3195E,;265/65R17:1765,1935,2105,2270C,2420,2570,2755D,2865,3005,3085E,;265/65R18:1830,2010,2180,2405,2510,2670,2835D,2970,3120,3305E,;265/70R15:1750,1925,2090,2270C,,,,,,,;265/70R16:1820,2000,2170,2335C,2500,2655,2835D,2955,3105,3195E,;265/70R17:1890,2075,2255,2470C,2595,2760,2910D,3005,3100,3195E,;265/70R18:1960,2155,2340,2535C,2690,2860,3085,3185,3345,3525E,;265/75R15:1840,2020,2195,2405C,,,,,,,;265/75R16:1910,2100,2280,2470C,2625,2790,3000D,3105,3260,3415E,;275/50R22:1765,1865,2025,2205C,2330,2475,2600,2755,2895,3000E,;275/55R20:1750,1920,2085,2270,2400,2550,2680D,2845,2985,3085E,;275/55R22:1930,2055,2230,2405,2570,2730,2910,3040,3190,3305E,;275/60R20:1920,2110,2290,2470,2635,2800,3000D,3120,3275,3415E,;275/65R17:1870,2055,2230,2405,2565,2725,2910D,3005,3100,3195E,;275/65R18:1940,2130,2310,2535C,2660,2825,3000D,3150,3305,3415E,;275/65R20:2080,2280,2475,2680,2850,3030,3195,3375,3540,3750E,;275/70R16:1925,2110,2295,2470C,2640,2805,3000D,,,,;275/70R17:2000,2195,2380,2600C,2760,2925,3085D,3120,3160,3195E,;275/70R18:2070,2270,2470,2680C,2840,3020,3195D,3360,3530,3640E,3970F;275/80R17:2205,2390,2595,2835,2955,3075,3195D,3195,3195,3195E,;275/80R18:2335,2470,2685,2910,3090,3285,3525,3660,3840,3970E,;285/50R20:1665,1830,1985,2150,2285,2430,2600,2705,2840,3000E,;285/50R22:1780,1955,2125,2335,2445,2600,2755,2895,3040,3195E,;285/55R20:1850,2030,2205,2405,2535,2695,2835D,3005,3150,3305E,;285/55R22:1975,2170,2355,2535,2710,2880,3085,3210,3370,3525E,;285/60R16:1750,1920,2085,2270C,,,,,,,;285/60R17:1820,1995,2170,2335C,,,,,,,;285/60R18:1885,2070,2250,2470,2585,2750,2910D,3060,3215,3305E,;285/60R20:2020,2220,2410,2600,2775,2950,3085,3285,3445,3640E,;285/65R17:1965,2155,2340,2535,2695,2865,3085,3120,3160,3195E,;285/65R18:2035,2235,2425,2600,2790,2965,3195D,3305,3470,3640E,;285/65R20:2180,2390,2600,2835,2990,3175,3415,3540,3715,3860E,;285/70R15:1955,2145,2330,2535C,2680,2850,3000D,,,,;285/70R16:2030,2225,2420,2600C,2785,2960,3085,3295,3460,3640E,;285/70R17:2105,2315,2510,2755C,2900,3050,3195D,3195,3195,3195E,;285/70R18:2180,2395,2600,2835,2995,3180,3415,3545,3720,3860E,;285/75R16:2130,2340,2540,2755C,2925,3110,3305D,3465,3635,3750E,;285/75R17:2215,2430,2640,2835C,2955,3075,3195D,3195,3195,3195E,;285/75R18:2290,2515,2730,3000,3145,3340,3525,3720,3905,4080E,;295/40R24:1520,1665,1810,1985,2085,2215,2335,2465,2590,2680E,;295/45R24:1755,1930,2095,2270,2410,2560,2680,2855,2995,3085E,;295/50R22:1930,2050,2230,2405,2565,2725,2910D,3035,3185,3305E,;295/55R20:1935,2120,2305,2535,2655,2820,3000,3140,3295,3415E,;295/55R22:2095,2265,2460,2680,2835,3010,3195,3355,3520,3640E,;295/60R20:2125,2330,2530,2755,2915,3095,3305,3450,3620,3750E,;295/65R18:2150,2360,2560,2755,2945,3130,3305,3490,3660,3860E,;295/65R20:2300,2525,2740,3000,3155,3350,3525,3735,3920,4080E,;295/70R17:2215,2435,2645,2910,3005,3100,3195D,3195,3195,3195E,;295/70R18:2295,2520,2735,3000C,3150,3345,3525,3730,3910,4080E,;295/75R16:2240,2460,2670,2910C,3070,3265,3415D,3635,3815,3970E,;295/75R17:2320,2550,2770,3000C,3065,3130,3195D,,,,;305/35R26:1475,1570,1705,1875,1965,2085,2205E,,,,;305/40R22:1520,1630,1770,1930,2040,2165,2270E,2415,2535,2680F,;305/45R24:1875,2010,2180,2405,2510,2665,2835E,,,,;305/50R20:1875,2010,2185,2405,2510,2670,2835E,,,,;305/50R22:1985,2150,2335,2535,2685,2855,3000E,3180,3335,3525F,;305/55R20:2095,2235,2425,2680,2795,2970,3195E,3305,3470,3640F,;305/60R18:2150,2285,2480,2680,2855,3035,3195E,3380,3550,3750F,;305/60R20:2270,2445,2655,2910D,3055,3250,3415E,,,,;305/65R17:2205,2385,2590,2835,2955,3075,3195E,3195,3195,3195F,;305/65R18:2335,2470,2680,2910,3085,3280,3525E,3650,3830,3970F,;305/70R16:2270,2465,2680,2910D,3085,3275,3525E,3650,3830,3970F,;305/70R17:2405,2560,2780,3000D,3065,3130,3195E,,,,;305/70R18:2470,2645,2875,3085,3310,3515,3750E,3825,3895,3970F,;305/75R16:2405,2595,2820,3085,3245,3445,3640E,,,,;305/75R18:2600,2780,3020,3305D,3475,3695,3970E,,,,;315/45R22:1875,1980,2150,2335,2470,2630,2755E,2925,3070,3195F,;315/45R24:1985,2110,2290,2470,2635,2800,3000E,,,,;315/50R20:1985,2105,2285,2470D,,,,,,,;315/50R22:2095,2250,2440,2680,2810,2985,3195E,,,,;315/50R24:2205,2390,2595,2835,2990,3175,3415E,3540,3715,3860F,;315/55R16:1875,2020,2195,2405D,,,,,,,;315/60R20:2405,2565,2785,3000,3205,3405,3640E,,,,;315/70R15:2335C,2500,2715,2910D,,,,,,,;315/70R16:2405,2590,2815,3085D,,,,,,,;315/70R17:2535C,2685,2915,3195D,3195,3195,3195E,3195,3195,3195F,;315/70R18:2600,2780,3015,3305,3470,3690,3860E,,,,;315/70R20:2755,2965,3200,3525D,3705,3935,4190E,,,,;315/75R16:2535C,2715,2950,3195D,3395,3610,3860E,,,,;325/45R22:1930,2055,2235,2405,2570,2730,2910E,,,,;325/45R24:2040,2190,2380,2600,2735,2910,3085E,3240,3400,3525F,;325/50R20:2040,2200,2390,2600,2750,2920,3085E,3255,3415,3525F,;325/50R22:2205,2350,2550,2755,2935,3120,3305E,3475,3645,3860F,;325/55R22:2470,2610,2835,3085D,,,,,,,;325/60R15:2095C,,,,,,,,,,;325/60R18:2335,2510,2725,3000,3135,3335,3525E,,,,;325/60R20:2535,2680,2915,3195D,3350,3560,3750E,,,,;325/60R22:2680,2855,3100,3415D,3570,3795,3970E,,,,;325/65R18:2535C,2715,2945,3195D,3390,3605,3860E,,,,;325/70R17:2600,2800,2995,3195D,,,,,,,;325/75R20:3085,3260,3540,3860D,,,,,,,;325/80R16:2755,2970,3225,3525D,,,,,,,;335/35R26:1655,1765,1915,2095,2205,2345,2470E,,,,;335/40R24:1820,1975,2145,2335,2470,2625,2755E,,,,;335/55R20:2405,2550,2765,3000D,3185,3385,3640E,,,,;335/55R22:2535,2715,2950,3195D,,,,,,,;335/70R16:2680,2845,3090,3415D,3560,3780,3970E,,,,;345/55R16:2150,2325,2525,2755D,,,,,,,;345/55R17:2270,2410,2620,2835D,,,,,,,;345/60R18:2535,2745,2980,3195D,,,,,,,;345/75R16:2910,3135,3405,3750D,,,,,,,;355/40R22:1875,2010,2180,2405,2510,2665,2835,2970,3115,3305F,;355/40R26:2095,2270,2465,2680,2835,3010,3195,3355,3520,3640F,;355/60R20:2835,3055,3315,3640D,3750,3860,3970E,,,,;355/65R18:2910,3110,3375,3640,3750,3860,3970E,,,,;355/70R16:2910,3115,3380,3640D,,,,,,,;355/70R17:3000,3065,3130,3195D,,,,,,,;365/70R16:3000,3250,3530,3860D,,,,,,,;365/75R16:3195C,,,,,,,,,,;375/40R24:2150,2305,2505,2755,2880,3065,3195,3410,3580,3750F,;375/45R22:2335,2525,2740,3000,3155,3350,3525,3675,3820,3970F,;375/50R18:2335,2530,2745,3000,3160,3355,3525E,,,,;375/55R16:2470,2630,2855,3085,3285,3490,3750E,,,,;375/60R18:2910,3110,3375,3640D,,,,,,,;375/65R16:2910,3165,3435,3750D,,,,,,,;385/70R16:3305,3535,3840,4190D,,,,,,,;395/65R18:3415C,,,,,,,,,,;395/70R16:3415C,,,,,,,,,,';
+const LT_LI_LB = {70:739,71:761,72:783,73:805,74:827,75:852,76:882,77:908,78:937,79:963,80:992,81:1019,82:1047,83:1074,84:1102,85:1135,86:1168,87:1201,88:1235,89:1279,90:1323,91:1356,92:1389,93:1433,94:1477,95:1521,96:1565,97:1609,98:1653,99:1709,100:1764,101:1819,102:1874,103:1929,104:1984,105:2039,106:2094,107:2149,108:2205,109:2271,110:2337,111:2403,112:2469,113:2535,114:2601,115:2679,116:2756,117:2833,118:2910,119:2998,120:3086,121:3197,122:3307,123:3417,124:3527,125:3638,126:3748,127:3858,128:3968,129:4079,130:4189};
+let _ltMap = null;
+
+function ltTable() {
+  if (_ltMap) return _ltMap;
+  _ltMap = {};
+  LT_ROWS.split(';').forEach(function (r) {
+    const parts = r.split(':');
+    const loads = [], marks = {};
+    parts[1].split(',').forEach(function (c, i) {
+      if (!c) { loads.push(null); return; }
+      const m = c.match(/^(\d+)([A-G])?$/);
+      loads.push(parseInt(m[1], 10));
+      if (m[2]) marks[m[2]] = i;
+    });
+    _ltMap[parts[0]] = { loads: loads, marks: marks };
+  });
+  return _ltMap;
+}
+
+// "LT265/70R18", "265/70r18", "265 70 18", "2657018", "LT265/70R18E" -> "265/70R18"
+function ltNormSize(s) {
+  if (!s) return null;
+  let t = String(s).toUpperCase().replace(/\s+/g, '').replace(/^LT/, '');
+  let m = t.match(/^(\d{3})(\d{2})(\d{2})$/);
+  if (!m) m = t.match(/^(\d{3})[\/\-](\d{2})[\/\-]?Z?R?(\d{2})/);
+  return m ? m[1] + '/' + m[2] + 'R' + m[3] : null;
+}
+
+// Pure calculation. Returns { ok:false, msg } or the full result.
+function ltCompute(oeLoadIndex, doorF, doorR, ltSizeRaw, loadRange) {
+  const li = parseInt(oeLoadIndex, 10);
+  const oeLb = LT_LI_LB[li];
+  if (!oeLb) return { ok: false, msg: 'Enter the factory load index (70 to 130). It is the number after the size on the door sticker, like 112 in 265/60R20 112H.' };
+  const size = ltNormSize(ltSizeRaw);
+  if (!size) return { ok: false, msg: 'Enter the LT size going on, like LT265/70R18.' };
+  const row = ltTable()[size];
+  if (!row) return { ok: false, msg: 'LT' + size + ' is not in the LT-metric table (flotation sizes like 35x12.50R20 are not covered). Use the tire maker\'s load/inflation chart.' };
+  const ranges = Object.keys(row.marks).sort();
+  const range = (loadRange && row.marks[loadRange] != null) ? loadRange
+              : (row.marks.E != null ? 'E' : ranges[ranges.length - 1]);
+  const maxIdx = row.marks[range];
+  const need = oeLb / 1.1;
+  let idx = -1;
+  for (let i = 0; i <= maxIdx; i++) {
+    if (row.loads[i] != null && row.loads[i] >= need) { idx = i; break; }
+  }
+  const base = { size: size, range: range, ranges: ranges, li: li, oeLb: oeLb,
+                 need: Math.round(need), maxPsi: LT_PSI[maxIdx], maxLoad: row.loads[maxIdx] };
+  if (idx < 0) {
+    return Object.assign(base, { ok: false, short: true,
+      msg: 'LT' + size + ' load range ' + range + ' tops out at ' + row.loads[maxIdx] + ' lb at ' + LT_PSI[maxIdx] +
+           ' psi. The factory tires need ' + Math.round(need) + ' lb. Do not fit this tire: use a higher load range or a larger size.' });
+  }
+  const tablePsi = LT_PSI[idx];
+  const f = parseFloat(doorF), r = parseFloat(doorR);
+  const psiF = Math.max(tablePsi, isFinite(f) ? f : 0);
+  const psiR = Math.max(tablePsi, isFinite(r) ? r : (isFinite(f) ? f : 0));
+  const lowDoor = (isFinite(f) && f < 35) || (isFinite(r) && r < 35);
+  const overMax = psiF > LT_PSI[maxIdx] || psiR > LT_PSI[maxIdx];
+  return Object.assign(base, { ok: true, tablePsi: tablePsi, loadAt: row.loads[idx],
+    psiF: psiF, psiR: psiR, lowDoor: lowDoor, overMax: overMax });
+}
+
+function ltEl(id) { return document.getElementById(id); }
+
+// Called when the tile opens: fill the size list and prefill from the scanned vehicle.
+function ltInit() {
+  const dl = ltEl('ltSizeList');
+  if (dl && !dl.children.length) {
+    dl.innerHTML = Object.keys(ltTable()).map(function (s) { return '<option value="LT' + s + '">'; }).join('');
+  }
+  try {
+    if (typeof currentScan !== 'undefined' && currentScan) {
+      const p = currentScan.pressure || {};
+      if (p.frontPsi && ltEl('ltDoorF') && !ltEl('ltDoorF').value) ltEl('ltDoorF').value = p.frontPsi;
+      if (p.rearPsi && ltEl('ltDoorR') && !ltEl('ltDoorR').value) ltEl('ltDoorR').value = p.rearPsi;
+      const sz = currentScan.tireSize || '';
+      if (/^LT/i.test(sz) && ltEl('ltSize') && !ltEl('ltSize').value) ltEl('ltSize').value = sz;
+    }
+  } catch (e) { /* prefill is a convenience only */ }
+  ltCalc();
+}
+
+function ltCalc() {
+  const out = ltEl('ltResult');
+  if (!out) return;
+  const oeType = ltEl('ltOeType').value;
+  const pRows = document.querySelectorAll('.lt-p-only');
+  for (let i = 0; i < pRows.length; i++) pRows[i].style.display = (oeType === 'LT') ? 'none' : '';
+  if (oeType === 'LT') {
+    out.innerHTML = '<div class="callout tip"><div class="callout-title">Use the door pressure</div>' +
+      'This vehicle came on LT tires, so the door sticker was written for LT tires. Set the door pressure, ' +
+      'as long as the new tires are the same size and the same load range or higher.</div>';
+    return;
+  }
+  const sel = ltEl('ltRange');
+  const res = ltCompute(ltEl('ltLoadIndex').value, ltEl('ltDoorF').value, ltEl('ltDoorR').value, ltEl('ltSize').value, sel.value);
+  if (res.ranges) {
+    const want = res.range;
+    if (sel.getAttribute('data-size') !== res.size) {
+      sel.innerHTML = res.ranges.map(function (r) { return '<option value="' + r + '">' + r + '</option>'; }).join('');
+      sel.setAttribute('data-size', res.size);
+    }
+    sel.value = want;
+  }
+  if (!res.ok) {
+    out.innerHTML = '<div class="callout ' + (res.short ? 'warn' : '') + '"><div class="callout-title">' +
+      (res.short ? 'Tire cannot carry the load' : 'Fill in the boxes above') + '</div>' + escapeHtml(res.msg) + '</div>';
+    return;
+  }
+  const same = res.psiF === res.psiR;
+  let h = '<div style="background:var(--black);border:1px solid var(--yellow);border-radius:2px;padding:14px;text-align:center;margin:6px 0 12px">' +
+    '<div style="font-family:\'Barlow Condensed\',sans-serif;font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted)">Set cold pressure to</div>' +
+    '<div style="font-family:\'Barlow Condensed\',sans-serif;font-size:44px;font-weight:800;color:var(--yellow);line-height:1.1">' +
+    (same ? res.psiF + ' psi' : 'F ' + res.psiF + ' &middot; R ' + res.psiR + ' psi') + '</div>' +
+    '<div style="font-size:12px;color:var(--light)">LT' + res.size + ' &middot; load range ' + res.range + '</div></div>';
+  h += '<ul>' +
+    '<li><strong>Needs ' + res.need.toLocaleString() + ' lb per tire.</strong> Load index ' + res.li + ' is ' + res.oeLb.toLocaleString() + ' lb, divided by 1.1 for truck use.</li>' +
+    '<li><strong>Carries ' + res.loadAt.toLocaleString() + ' lb at ' + res.tablePsi + ' psi.</strong> That is the lowest table pressure that meets the need.</li>' +
+    '<li>Sidewall max for load range ' + res.range + ' in this size: <strong>' + res.maxPsi + ' psi</strong>.</li>' +
+    '</ul>';
+  if (res.overMax) {
+    h += '<div class="callout warn"><div class="callout-title">Door pressure is above this tire\'s max</div>' +
+      'The door sticker calls for more than ' + res.maxPsi + ' psi. Check the load range on the sidewall. If it is right, this tire does not suit the vehicle.</div>';
+  }
+  if (res.lowDoor) {
+    h += '<div class="callout"><div class="callout-title">Door pressure under 35 psi</div>' +
+      'The factory tires are not at full capacity at this door pressure, so the real need is a bit lower and this answer errs high. ' +
+      'For the exact figure use the tire maker\'s load/inflation chart.</div>';
+  }
+  h += '<ul class="good">' +
+    '<li>Write the pressure on the invoice and tell the customer the door sticker no longer applies to these tires.</li>' +
+    '<li>Reset the TPMS baseline if the vehicle has a set or initialize step.</li>' +
+    '<li>Towing or hauling heavy: go up from here, never above the sidewall max.</li>' +
+    '</ul>';
+  out.innerHTML = h;
 }
 
 function logout() {
