@@ -12,8 +12,8 @@ Caleb only runs the final push.
 - `generate.py` — builds all 16 model pages from `tdg-data.txt` (per-model copy is embedded in the script). Reads `feed-ids.txt` so every Buy button points at that size's `/p/<id>` page
 - `feed-ids.txt` — generated map `slug|size|load|speed|feed-id`; the handshake between the feed and the model pages. Not deployed, but keep it in the repo so a page rebuild without a feed rebuild is obvious
 - `build-local-feed.py` — builds `local-inventory-feed.txt` from `product-feed.txt`; store code argument: `11770934583290184135`
-- `tdg-data.txt` — page dataset: `#Brand|model-key|Season|Service` headers + `size|load|speed|qty|retail` rows (LAST REFRESH: 2026-11-01)
-- `feed-src.txt` — feed dataset: `model-key|size|load|speed|qty|retail|gtin|mpn|image-path` rows (LAST REFRESH: 2026-11-01)
+- `tdg-data.txt` — page dataset: `#Brand|model-key|Season|Service` headers + `size|load|speed|qty|retail` rows (LAST REFRESH: 2026-12-01)
+- `feed-src.txt` — feed dataset: `model-key|size|load|speed|qty|retail|gtin|mpn|image-path` rows (LAST REFRESH: 2026-12-01)
 
 ## Refresh procedure (Claude does steps 1-6, Caleb does step 7)
 
@@ -29,6 +29,11 @@ Caleb only runs the final push.
    /^CrossClimate ?2/, X-Ice Snow /^X-Ice Snow/, Pilot Sport AS 4), Pirelli (Scorpion AS Plus 3,
    Scorpion Weatheractive), Continental (ExtremeContact DWS06 PLUS), Bridgestone (WeatherPeak,
    Blizzak IcePeak).
+   **Exclusions (Dec 2026):** drop take-offs by `productName` "(Take Off Tires)" AND by `itemNumber`
+   matching /Takeoff/i -- TDG lists some take-offs (e.g. AT-536Takeoff, SMT A7 265/60R18) under the plain
+   model name. Pilot Sport AS 4 = /^Pilot Sport AS 4/ only (NOT "Pilot Sport All Season 4"); DWS06 Plus =
+   /^ExtremeContact DWS06 PLUS/ only (NOT plain DWS06). Strip whitespace inside GTINs (TDG returned
+   "84984906053 6" for one Ingens-Locus SKU).
    **Extraction trick:** browser tool output truncates ~2.5KB; inject the dataset into the page DOM
    (`document.body.innerHTML = '<pre>' + text + '</pre>'` in chunks of ~26KB) and read with
    get_page_text, then navigate the tab back to pctires.ca.
