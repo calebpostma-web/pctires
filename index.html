@@ -5,8 +5,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Buy Tires Online in Chatham-Kent — $25/Tire Installation | PC Tires</title>
-<meta name="description" content="Shop tires and wheels online from PC Tires in Chatham, Ontario. Search by VIN, vehicle, or size — guaranteed fitment, brand-name rebates, and local installation at just $25 per tire. Call 519-397-4686.">
+<title>PC Tires | Tire Shop in Chatham-Kent — Buy Tires Online, $25/Tire Install</title>
+<meta name="description" content="PC Tires is a tire shop in Chatham-Kent (Pain Court, minutes from Chatham, Ontario). Shop tires and wheels online. Search by VIN, vehicle, or size — guaranteed fitment, brand-name rebates, and local installation at just $25 per tire. Call 519-397-4686.">
 <meta name="keywords" content="tires Chatham-Kent, buy tires online Ontario, tire installation Chatham, winter tires Chatham, wheels Chatham-Kent, TPMS service, seasonal changeover, PC Tires">
 <meta name="author" content="PC Tires">
 <meta name="robots" content="index, follow">
@@ -15,7 +15,7 @@
 <!-- Open Graph / Facebook -->
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://pctires.ca/">
-<meta property="og:title" content="Buy Tires Online in Chatham-Kent — $25/Tire Installation | PC Tires">
+<meta property="og:title" content="PC Tires | Tire Shop in Chatham-Kent — Buy Tires Online, $25/Tire Install">
 <meta property="og:description" content="Shop tires and wheels online from PC Tires in Chatham, Ontario. Search by VIN, vehicle, or size — guaranteed fitment, brand-name rebates, and local installation at just $25 per tire.">
 <meta property="og:image" content="https://pctires.ca/favicon-192.png">
 <meta property="og:locale" content="en_CA">
@@ -24,7 +24,7 @@
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:url" content="https://pctires.ca/">
-<meta name="twitter:title" content="Buy Tires Online in Chatham-Kent — $25/Tire Installation | PC Tires">
+<meta name="twitter:title" content="PC Tires | Tire Shop in Chatham-Kent — Buy Tires Online, $25/Tire Install">
 <meta name="twitter:description" content="Shop tires and wheels online from PC Tires in Chatham, Ontario. Search by VIN, vehicle, or size — guaranteed fitment, brand-name rebates, and local installation at just $25 per tire.">
 <meta name="twitter:image" content="https://pctires.ca/favicon-192.png">
 
@@ -2070,7 +2070,7 @@ buildTicker();
       </div>
       <div style="text-align:right">
         <div style="font-family:'Barlow Condensed',sans-serif;font-size:32px;font-weight:800;color:var(--yellow);line-height:1">5.0 <span style="font-size:20px">&#9733;&#9733;&#9733;&#9733;&#9733;</span></div>
-        <a href="https://www.google.com/search?q=PC+Tires+Pain+Court" target="_blank" rel="noopener" style="font-size:13px;color:var(--muted);text-decoration:none">21 Google reviews &middot; 5.0 rated &middot; read them on Google &rarr;</a>
+        <a href="https://www.google.com/search?q=PC+Tires+Pain+Court" target="_blank" rel="noopener" style="font-size:13px;color:var(--muted);text-decoration:none">44 Google reviews &middot; 5.0 rated &middot; read them on Google &rarr;</a>
       </div>
     </div>
     <div class="reviews-grid" id="reviewsGrid"></div>
@@ -6099,6 +6099,9 @@ function collectOrderPayload() {
     searchMethod: (lastSearchMethod || 'unknown') + (staffPhoneOrder ? ' [PHONE ORDER]' : ''),
     tires: cart.map(c => ({ tdgId: c.tdgId, qty: c.qty, brand: c.brand, name: c.name, size: c.size || wheelSpecLine(c) || (c.diameter + '"'), price: c.price })),
     addons: addonNames,
+    // New lug nuts sold with wheels: count + seat type per wheel line, so the
+    // internal order email can say what to order and from where (never auto-ordered).
+    lugNuts: cart.filter(c => c.itemType === 'wheel' && c.lugs).map(c => ({ n: wheelLugCount(c) * c.qty, seat: c.lugSeat || '', wheel: ((c.brand || '') + ' ' + (c.name || '')).trim() })),
     installation: !!selectedService,
     appointmentDate: selDate || '',
     appointmentTime: selTime || '',
@@ -6749,10 +6752,15 @@ function toggleFAQ(i) {
 // ─────────────────────────────────────────────────
 const REVIEWS = [
   // NOTE: 'date' renders verbatim. Relative strings ("4 days ago") go stale and
-  // eventually read as false — prefer a month, e.g. 'June 2026'. 21 reviews on
-  // Google as of Aug 8 2026, all 5-star; only these are featured here.
-  { rating:5, date:'Recently',    text:"These young fellas really nailed it. No hesitation on such short notice, and the price was very good. Thanks guys, much appreciated.", name:'Paul',   initials:'P', avatar:'#19a957' },
-  { rating:5, date:'Recently',    text:"I love my new rims and tires! Ordering through their website was easy.", name:'Andrea', initials:'A', avatar:'#f5c518' },
+  // eventually read as false — prefer a month, e.g. 'June 2026'. 44 reviews on
+  // Google as of Dec 1 2026, all 5-star; only these are featured here.
+  // Quotes are copied word-for-word from Google (long ones trimmed with an ellipsis).
+  { rating:5, date:'November 2026', text:"Saved the day when I had a flat on a day where I had to be at an important event a few hours later. They rearranged their schedule to get my tire done quickly so I could make it on time. The only other option I could find on a Saturday was going to cost me triple what PC Tires charged me… I am extremely grateful for their great service and speedy work.", name:'Mike T.', initials:'M', avatar:'#19a957' },
+  { rating:5, date:'Fall 2026', text:"Stopped in about 1pm Caleb helped me order, amazingly the tires were delivered by 3 and installed by 330pm. Great job to Ezra and Caleb will recommend. Great people, great price!", name:'Marcie T.', initials:'M', avatar:'#f5c518' },
+  { rating:5, date:'Fall 2026', text:"Huge rave to these guys! Ordering and scheduling was seamless, it’s a nice system that’s easy to use. Communication was great - was able to text to get things figured out with quick responses. Prices can’t be beat and service was awesome! … I highly recommend PC Tires to anyone looking for tires - it’s nice to support a local father and sons’ business.", name:'Morgan V.', initials:'M', avatar:'#3b82f6' },
+  { rating:5, date:'Fall 2026', text:"On a Friday after work before a fishing trip I got a key in my tire. Called PC tires n they had me in right away fixed my tire and didn’t break the bank totally recommend!!!!", name:'Melissa L.', initials:'M', avatar:'#e4572e' },
+  { rating:5, date:'Fall 2026', text:"Highly recommend! Great price, nice location, really kind people, very quick service! I was prepared to chill out for hours but it only took about 30 minutes. Definitely a great place to go.", name:'Brandish', initials:'B', avatar:'#8b5cf6' },
+  { rating:5, date:'Summer 2026', text:"Great communication. Patient with all my questions and exceptional customer service! They were able to help me with new tires and get them in my car quickly and affordably’. Thanks Pc Tires!", name:'T. Franssen', initials:'T', avatar:'#14b8a6' },
 ];
 function buildReviews() {
   const grid = document.getElementById('reviewsGrid');
