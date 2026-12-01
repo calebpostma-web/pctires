@@ -18,7 +18,7 @@
  *   SKIP_TDG        — '1' to skip live TDG placement (test mode)
  */
 
-import { findLug } from './tech-lugnut-db.js';
+import { findLug, matchStockKit } from './tech-lugnut-db.js';
 import { prepareReaderLink } from './reader-core.js';
 import { issueInvoice, recordPayment } from './invoice-core.js';
 
@@ -586,6 +586,44 @@ function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
     }
   }
 
+  // ── Lug nuts sold with new wheels (order.lugNuts, set at checkout) ───────
+  // Nothing here is ordered automatically. This row only tells Caleb what to
+  // order and from where: TDG carries conical and ball-seat kits, but NOT
+  // flat (mag/washer) seat nuts, so those come from Amazon.
+  // Count and seat come from the wheel; thread comes from the vehicle.
+  let lugOrderRowHtml = '';
+  if (Array.isArray(order.lugNuts) && order.lugNuts.length) {
+    const clean = v => String(v == null ? '' : v).replace(/[<>&"']/g, '').slice(0, 60);
+    const badgeRed = 'border:1px solid #b91c1c;color:#b91c1c;font-size:11px;font-weight:700;padding:1px 5px;border-radius:3px;margin-left:6px';
+    const badgeGrn = 'color:#15803d;font-size:11px;font-weight:700;margin-left:6px';
+    lugOrderRowHtml = order.lugNuts.slice(0, 6).map(l => {
+      const n = Math.max(0, Math.min(99, parseInt(l && l.n, 10) || 0));
+      const raw = String((l && l.seat) || '').toLowerCase();
+      const seat = /flat|mag|washer|shank/.test(raw) ? 'flat'
+                 : /ball|radius|sphere/.test(raw) ? 'ball'
+                 : /con|taper|60/.test(raw) ? 'conical' : '';
+      const isBolt = !!(lugSpec && lugSpec.type === 'bolt');
+      const thread = lugSpec && lugSpec.thread ? lugSpec.thread : '';
+      const seatTxt = seat === 'flat' ? 'flat seat (mag with washer)'
+                    : seat === 'ball' ? 'ball seat'
+                    : seat === 'conical' ? 'conical seat' : 'seat unknown';
+      let badge;
+      if (seat === 'flat') {
+        badge = '<span style="' + badgeRed + '">ORDER FROM AMAZON</span>';
+      } else if (seat === 'conical' || seat === 'ball') {
+        const kit = thread ? matchStockKit({ thread, seat, type: isBolt ? 'bolt' : 'nut' }) : null;
+        badge = kit ? '<span style="' + badgeGrn + '">TDG &middot; ' + kit + '</span>'
+                    : '<span style="' + badgeRed + '">ORDER FROM TDG</span>';
+      } else {
+        badge = '<span style="' + badgeRed + '">CHECK WHEEL SEAT</span>';
+      }
+      const main = (n || '?') + ' &times; ' + (thread || 'thread: check vehicle') + ' ' + seatTxt + (isBolt ? ' bolt' : ' nut');
+      const sub = [seat === 'flat' ? 'TDG does not carry flat-seat nuts' : '', clean(l && l.wheel) ? 'for ' + clean(l.wheel) : ''].filter(Boolean).join(' &middot; ');
+      return '<tr><td style="' + rowLbl + '">Lug nuts to order</td><td style="' + rowVal + '">' + main + badge + '</td></tr>'
+        + (sub ? '<tr><td></td><td style="padding:0 0 5px;text-align:right;color:#555;font-size:11px;font-weight:400">' + sub + '</td></tr>' : '');
+    }).join('');
+  }
+
   // Everything the customer is charged before tax: tires + install + add-ons,
   // less any promo discount. This is the line the HST is calculated on.
   const preTaxSubtotal = Number(order.subtotal || 0)
@@ -679,6 +717,7 @@ function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
       <tr><td style="${rowLbl}">Phone</td><td style="${rowVal}">${order.customerPhone ? `<a href="tel:${phoneDigits}" style="color:#111111;text-decoration:none">${order.customerPhone}</a>` : '-'}</td></tr>
       <tr><td style="${rowLbl}">Vehicle</td><td style="${rowVal}">${order.vehicle || '-'}</td></tr>
       ${lugRowHtml}
+      ${lugOrderRowHtml}
     </table>
   </div>
 
