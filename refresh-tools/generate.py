@@ -7,8 +7,8 @@ import json, os, re
 DATA = 'tdg-data.txt'
 FEED_IDS_FILE = 'feed-ids.txt'
 OUTDIR = 'pages'
-CHECKED = 'November 1, 2026'
-LASTMOD = '2026-11-01'
+CHECKED = 'December 1, 2026'
+LASTMOD = '2026-12-01'
 
 # ------------------------------------------------- per-SKU landing page IDs
 # build-feed.py writes feed-ids.txt (slug|size|load|speed|feed-id) for every row
@@ -191,19 +191,22 @@ M['antares-grip-60-ice'] = dict(
   keywords='antares grip 60 ice, cheap winter tires chatham, budget snow tires ontario, winter tires chatham-kent',
   sub="A dedicated winter tire doesn't have to cost $250 a corner. The Grip 60 Ice is the budget winter we put on cars, CUVs and even LT trucks - and buying in summer or early fall beats the November rush every time.",
   intro=["Dedicated winters beat all-weathers on ice and deep snow, full stop - softer compound, deeper siping, built for cold only. The Grip 60 Ice brings that to budget pricing, in everything from 14-inch car sizes to LT truck fitments and 21-inch SUV sizes.",
-         "Two pieces of shop advice: first, buy early - winter sizes sell out by mid-November and nobody restocks until it's too late. Second, if you want studs, ask about the studded variant; we can quote both."],
+         "Two pieces of shop advice: first, buy early - winter sizes sell out by mid-November and nobody restocks until it's too late. Second, about studs: the Grip 60 Ice is studdable, but studded tires aren't allowed in Southern Ontario unless the vehicle is registered in Northern Ontario (or you're visiting from out of province), so local cars get it unstudded."],
   whofor=["<strong>Anyone keeping a second winter set</strong> on the budget plan - full set installed often under $550.",
           "<strong>Rural Chatham-Kent drivers</strong> - drifted concessions are exactly what dedicated winters are for.",
           "<strong>Trucks too</strong> - LT sizes in stock, which is rare at this price point."],
   faqs=[("Are budget winter tires worth it?",
          "A budget dedicated winter beats a premium all-season in snow and cold - the category matters more than the brand. If the choice is Grip 60 Ice or staying on all-seasons through January, the Grip 60 Ice wins on safety, easily."),
         ("How much does the Grip 60 Ice cost?",
-         "In-stock sizes run about $92-$253 a tire as of "+CHECKED+" - common car sizes land near $92-$130. Install $25/tire. A compact-car winter set typically comes in under $550 installed."),
+         "In-stock sizes run about $91-$249 a tire as of "+CHECKED+" - common car sizes land near $97-$130, and a 225/65R17 is about $128. Install $25/tire. A compact-car winter set typically comes in under $550 installed."),
+        ("How do Grip 60 Ice tires actually grip?",
+         "The comment we hear most from customers this season is that they feel almost sticky - that's how much bite people notice on snow and slush. That's early-season feedback on new tires; we'll update after the spring change-over. Our full take is in the Antares winter tires section of our Antares review."),
         ("When should I put winter tires on in Ontario?",
          "Rule of thumb: on when daytime highs stay below 7°C - usually mid-November around Chatham-Kent - and off in early April. Order earlier than that; stock is seasonal and the popular sizes go first."),
         ("Does insurance give a discount for winter tires?",
          "Most Ontario insurers offer a winter tire discount, typically around 5%. Ask your broker - it usually requires them on from roughly December to March.")],
-  related=[('/all-season-vs-winter-tires','All-Season vs Winter Tires'),
+  related=[('/antares-tires-review#antares-winter-tires','Antares Winter Tires Review - Grip 60 Ice'),
+           ('/all-season-vs-winter-tires','All-Season vs Winter Tires'),
            ('/best-winter-tires-2026','Best Winter Tires 2026'),
            ('/michelin-x-ice-snow','Michelin X-Ice Snow - the premium winter')])
 
