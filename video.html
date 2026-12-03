@@ -157,6 +157,24 @@
   #lock .step{ text-align:left; }
   #lockError{ color: var(--danger); font-size:13px; min-height:18px; margin-top:8px; }
   #app{ display:none; }
+  /* v6: per-clip text, instant preview, restore bar */
+  .cliptext{ padding: 0 10px 10px; }
+  .cliptext input[type=text]{ font-size:14px; padding:8px 10px; }
+  button.secondary{ width:100%; background: var(--panel-2); border:1px solid var(--line); color: var(--text); font-weight:600; font-size:15px; padding:13px; border-radius:9px; cursor:pointer; font-family:inherit; margin-bottom:6px; }
+  button.secondary:disabled{ opacity:.4; cursor:default; }
+  .pvwrap{ background: var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px; }
+  .pvstage{ position:relative; width:100%; max-width:280px; margin:0 auto; aspect-ratio: 9 / 16; background:#000; border-radius:8px; overflow:hidden; }
+  .pvstage video, .pvstage img{ position:absolute; top:0; left:0; width:100%; height:100%; object-fit:contain; }
+  .pvstage.fill video, .pvstage.fill img{ object-fit:cover; }
+  .pvtext{ position:absolute; left:7%; right:7%; text-align:center; font-weight:800; font-size:16px; line-height:1.45; color:#fff; pointer-events:none; }
+  .pvtext span{ background: rgba(0,0,0,0.6); padding:2px 7px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .pvtext.bottom{ bottom:14%; } .pvtext.top{ top:14%; }
+  .pvbar{ display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; font-size:12px; color: var(--text-dim); }
+  .pvbar button{ background: var(--panel-2); color: var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 12px; font-size:13px; cursor:pointer; font-family:inherit; }
+  .restore{ background: rgba(200,148,42,0.10); border:1px solid rgba(200,148,42,0.45); border-radius:7px; padding:10px; font-size:13px; line-height:1.4; margin-bottom:10px; }
+  .restore .rbtns{ display:flex; gap:8px; margin-top:8px; }
+  .restore button{ background: var(--gold); color:#111; border:none; border-radius:6px; padding:8px 12px; font-weight:700; font-size:13px; cursor:pointer; font-family:inherit; }
+  .restore button.ghost{ background:transparent; color: var(--text); border:1px solid var(--line); font-weight:500; }
 </style>
 </head>
 <body>
@@ -179,6 +197,7 @@
 
   <div class="step">
     <h2>1. Clips &amp; photos</h2>
+    <div class="restore" id="restoreBar" style="display:none"></div>
     <div class="droparea" id="dropClips">
       Tap to add video clips or photos<br><span class="badge">Pick several at once. Long videos are fine — tap Trim and cut out the piece you want. Photos show for a few seconds each.</span>
       <input type="file" id="clipInput" accept="video/*,image/*,.heic,.heif" multiple>
@@ -224,7 +243,7 @@
     <div class="chips" id="capChips"></div>
     <input type="text" id="captionText" placeholder="Tap a preset or type your own" maxlength="120" enterkeyhint="done">
     <div class="writer">
-      <label class="field">Or let Claude write it — what's the video about?</label>
+      <label class="field">Or let Claude write it — it looks at your clips. Add a line about the job if you like.</label>
       <div class="row">
         <input type="text" id="aboutText" placeholder="e.g. winter changeover on a Silverado, customer waited" maxlength="300" enterkeyhint="go">
         <button type="button" id="writeBtn">✨ Write</button>
@@ -272,6 +291,12 @@
     </div>
   </div>
 
+  <button type="button" class="secondary" id="previewBtn" disabled>▶ Preview the cut</button>
+  <div class="pvwrap" id="pvWrap" style="display:none">
+    <div class="pvstage" id="pvStage"><video id="pvVideo" playsinline preload="metadata"></video><img id="pvImg" alt="" style="display:none"><div class="pvtext bottom" id="pvText" style="display:none"><span></span></div></div>
+    <div class="pvbar"><span id="pvInfo"></span><button type="button" id="pvClose">Close preview</button></div>
+    <div class="note">Instant check of the cuts, order and text — nothing is rendered. Transitions, music, voiceover, branding and the end card are added when you build.</div>
+  </div>
   <button class="primary" id="buildBtn" disabled>Add at least 1 clip to build</button>
   <div class="engine" id="engineNote"></div>
   <div class="engine" id="estimate"></div>
@@ -461,6 +486,8 @@ setupDrop(dropClips, clipInput, async (files) => {
   for(const f of files){
     if(isImageFile(f)){
       const c = { kind: 'image', file: f, url: null, id: idCounter++, duration: PHOTO_DEFAULT_SECS, w:0, h:0, hasAudio: false, kb: true, bad: false };
+      const svp = takeSaved(f)[0];
+      if(svp){ if(svp.duration) c.duration = svp.duration; c.kb = !!svp.kb; c.text = svp.text || ''; c._ord = svp._i; }
       clips.push(c); renderClips();
       try{
         const p = await decodePhoto(f, 400);
@@ -476,9 +503,23 @@ setupDrop(dropClips, clipInput, async (files) => {
       const m = await probeVideoEl(c.url);
       Object.assign(c, m);
       if(isFinite(c.duration)) c.trimEnd = c.duration;
+      const sv = takeSaved(f);
+      if(sv.length && isFinite(c.duration)){
+        // bring back every piece that was cut from this video last time (trims, text, order)
+        const apply = (clip, e) => {
+          clip.trimStart = Math.max(0, Math.min(+e.trimStart || 0, c.duration - 0.5));
+          clip.trimEnd = Math.min(e.trimEnd == null ? c.duration : +e.trimEnd, c.duration);
+          if(!(clip.trimEnd >= clip.trimStart + 0.5)) clip.trimEnd = Math.min(c.duration, clip.trimStart + 0.5);
+          clip.text = e.text || ''; clip.label = e.label || undefined; clip._ord = e._i;
+          return clip;
+        };
+        apply(c, sv[0]);
+        sv.slice(1).forEach(e => clips.push(apply({ ...c, id: idCounter++, open: false }, e)));
+      }
       renderClips();
     }
   }
+  finishRestore();
 });
 
 function renderClips(){
@@ -520,6 +561,7 @@ function renderClips(){
           <button class="iconbtn danger" data-act="del" aria-label="Remove">✕</button>
         </div>
       </div>
+      ${c.bad ? '' : `<div class="cliptext"><input type="text" data-ctext placeholder="On-screen text for this clip (optional)" maxlength="60" enterkeyhint="done" value="${escapeHtml(c.text || '')}"></div>`}
       ${c.kind === 'video' && isFinite(c.duration) ? `
       <div class="trim ${c.open?'open':''}">
         <video src="${c.url}" controls playsinline preload="metadata"></video>
@@ -537,8 +579,9 @@ function renderClips(){
     box.querySelector('[data-act=up]').onclick = () => { [clips[i-1],clips[i]]=[clips[i],clips[i-1]]; renderClips(); };
     box.querySelector('[data-act=down]').onclick = () => { [clips[i+1],clips[i]]=[clips[i],clips[i+1]]; renderClips(); };
     box.querySelector('[data-act=del]').onclick = () => { if(c.url && !clips.some((o, j) => j !== i && o.url === c.url)) URL.revokeObjectURL(c.url); clips.splice(i,1); renderClips(); };
+    const ctext = box.querySelector('[data-ctext]'); if(ctext) ctext.oninput = () => { c.text = ctext.value; saveSession(); };
     const dup = box.querySelector('[data-act=dup]');
-    if(dup) dup.onclick = () => { clips.splice(i+1, 0, { ...c, id: idCounter++, open: true, aiOpen: false, aiSugs: null, aiFrames: null, label: undefined, trimStart: c.trimEnd < c.duration - 0.5 ? c.trimEnd : c.trimStart, trimEnd: c.duration }); renderClips(); };
+    if(dup) dup.onclick = () => { clips.splice(i+1, 0, { ...c, id: idCounter++, open: true, aiOpen: false, aiSugs: null, aiFrames: null, label: undefined, text: '', trimStart: c.trimEnd < c.duration - 0.5 ? c.trimEnd : c.trimStart, trimEnd: c.duration }); renderClips(); };
     const secs = box.querySelector('[data-secs]'); if(secs) secs.onchange = () => { c.duration = +secs.value; renderClips(); };
     const kb = box.querySelector('[data-kb]'); if(kb) kb.onclick = () => { c.kb = !c.kb; renderClips(); };
     const tb = box.querySelector('[data-trim]'); if(tb) tb.onclick = () => { c.open = !c.open; renderClips(); };
@@ -586,6 +629,8 @@ function renderClips(){
     buildBtn.textContent = clips.length ? `Build reel from ${clips.length} clip${clips.length>1?'s':''}` + (totalDur ? ` (${fmtSec(totalDur)})` : '') : 'Add at least 1 clip to build';
     updateEstimate(totalDur);
   }
+  $('previewBtn').disabled = building || !pvList().length;
+  saveSession();
 }
 
 document.querySelectorAll('input[name=audioMode]').forEach(r => r.addEventListener('change', () => {
@@ -597,10 +642,130 @@ document.querySelectorAll('input[name=aspect]').forEach(r => r.addEventListener(
 $('fitWrap').style.display = document.querySelector('input[name=aspect]:checked').value === 'vertical' ? 'block' : 'none';
 $('musicVol').addEventListener('input', () => { $('musicVolLabel').textContent = $('musicVol').value; });
 
+/* ═══════════════════ REMEMBER THE EDIT (v6) ═══════════════════
+   A web page can't keep the video files themselves between visits (the phone only lends it a reference),
+   but it can keep the edit: which files, the trims, the order, the text. After a reload, picking the same
+   videos again puts every cut back. */
+const SESSION_KEY = 'rb_session';
+let pendingSession = null, restoreArmed = false;
+function saveSession(){
+  try{
+    if(restoreArmed || (pendingSession && pendingSession._partial)) return;   // mid-restore: keep the full saved edit
+    const list = clips.filter(c => !c.bad);
+    if(!list.length) return;                       // never wipe a saved edit with an empty page
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ at: Date.now(), caption: $('captionText').value,
+      clips: list.map(c => ({ name: c.file.name, size: c.file.size, kind: c.kind,
+        trimStart: c.kind === 'video' ? (c.trimStart || 0) : undefined,
+        trimEnd: c.kind === 'video' && isFinite(c.trimEnd) ? c.trimEnd : undefined,
+        duration: c.kind === 'image' ? c.duration : undefined, kb: c.kind === 'image' ? !!c.kb : undefined,
+        text: c.text || '', label: c.label || '' })) }));
+  }catch(e){}
+}
+// The saved entries that belong to a just-picked file (same name; same size preferred). Empty unless restoring.
+function takeSaved(file){
+  if(!restoreArmed || !pendingSession) return [];
+  const nm = String(file.name).toLowerCase();
+  const all = pendingSession.clips.filter(e => !e._used && String(e.name).toLowerCase() === nm);
+  const exact = all.filter(e => e.size === file.size);
+  const hit = exact.length ? exact : all;
+  hit.forEach(e => e._used = true);
+  return hit;
+}
+function finishRestore(){
+  if(!restoreArmed) return;
+  const got = clips.some(c => c._ord != null);
+  if(got){
+    clips = clips.map((c, i) => ({ c, k: c._ord != null ? c._ord : 1e6 + i })).sort((a, b) => a.k - b.k).map(x => x.c);
+    clips.forEach(c => { delete c._ord; });
+    if(pendingSession.caption && !$('captionText').value) $('captionText').value = pendingSession.caption;
+  }
+  const missing = pendingSession.clips.filter(e => !e._used).map(e => e.name);
+  restoreArmed = false; pendingSession._partial = got && missing.length > 0;
+  if(got && !missing.length){ pendingSession = null; $('restoreBar').style.display = 'none'; }
+  else showRestoreBar(got ? `Still missing: ${[...new Set(missing)].join(', ')}. Pick ${missing.length > 1 ? 'them' : 'it'} to finish.` : 'None of those matched the last reel — pick the same videos you used before.');
+  renderClips();
+}
+function showRestoreBar(extra){
+  const bar = $('restoreBar'); if(!pendingSession){ bar.style.display = 'none'; return; }
+  const names = [...new Set(pendingSession.clips.map(e => e.name))];
+  const n = pendingSession.clips.length;
+  bar.innerHTML = `<div><b>Pick up your last reel?</b> ${n} piece${n > 1 ? 's' : ''} from ${escapeHtml(names.slice(0, 4).join(', '))}${names.length > 4 ? '…' : ''}. Pick the same file${names.length > 1 ? 's' : ''} again and the trims, order and text come back.</div>` +
+    (extra ? `<div style="color:var(--warn);margin-top:6px">${escapeHtml(extra)}</div>` : '') +
+    `<div class="rbtns"><button type="button" data-r>Pick the files</button><button type="button" class="ghost" data-x>Start fresh</button></div>`;
+  bar.style.display = 'block';
+  bar.querySelector('[data-r]').onclick = () => { restoreArmed = true; pendingSession.clips.forEach((e, i) => { e._i = i; }); clipInput.click(); };
+  bar.querySelector('[data-x]').onclick = () => { pendingSession = null; restoreArmed = false; bar.style.display = 'none'; try{ localStorage.removeItem(SESSION_KEY); }catch(e){} };
+}
+(function loadSession(){
+  try{
+    const sn = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if(sn && Array.isArray(sn.clips) && sn.clips.length && Date.now() - sn.at < 7 * 86400000){ pendingSession = sn; showRestoreBar(); }
+  }catch(e){}
+})();
+// if the picker is cancelled the 'change' event never fires — disarm when the page gets focus back with nothing added
+window.addEventListener('focus', () => { setTimeout(() => { if(restoreArmed && !clipInput.files.length && !clips.some(c => c._ord != null)) restoreArmed = false; }, 1500); });
+$('captionText').addEventListener('input', saveSession);
+
+/* ═══════════════════ INSTANT PREVIEW (v6) ═══════════════════
+   Plays the trimmed pieces back to back in an ordinary <video>, with the text on top. No engine, no render:
+   it is there to catch a bad cut or a typo in seconds instead of after a build. */
+const pvVideo = $('pvVideo'), pvImg = $('pvImg'), pvText = $('pvText');
+let pvIdx = -1, pvCur = null, pvReady = false, pvSeq = 0, pvTimer = null;
+function pvList(){ return clips.filter(c => !c.bad && (c.kind === 'image' ? !!c.url : isFinite(c.duration))); }
+function pvEnd(c){ return isFinite(c.trimEnd) ? c.trimEnd : c.duration; }
+function pvSrc(c){ return c.url + '#t=' + (c.trimStart || 0).toFixed(2); }   // media fragment: open the file already at the trim point
+function pvPlay(i){
+  clearTimeout(pvTimer); pvReady = false; const my = ++pvSeq;
+  const list = pvList();
+  if(i >= list.length){ pvIdx = -1; pvCur = null; try{ pvVideo.pause(); }catch(e){} $('pvInfo').textContent = 'End of the cut.'; $('previewBtn').textContent = '▶ Preview again'; return; }
+  const c = list[i]; pvIdx = i; pvCur = c;
+  const txt = (c.text || '').trim() || $('captionText').value.trim();
+  pvText.className = 'pvtext ' + document.querySelector('input[name=capPos]:checked').value;
+  pvText.firstChild.textContent = txt; pvText.style.display = txt ? 'block' : 'none';
+  $('pvInfo').textContent = `Piece ${i + 1} of ${list.length} · ${fmtSec(clipDur(c))}`;
+  if(c.kind === 'image'){
+    try{ pvVideo.pause(); }catch(e){}
+    pvVideo.style.display = 'none'; pvImg.style.display = 'block'; pvImg.src = c.url;
+    pvTimer = setTimeout(() => { if(my === pvSeq) pvPlay(i + 1); }, clipDur(c) * 1000);
+    return;
+  }
+  pvImg.style.display = 'none'; pvVideo.style.display = 'block';
+  const seekNow = () => {
+    if(my !== pvSeq) return;
+    let done = false;
+    const ready = () => { if(done) return; done = true; pvVideo.removeEventListener('seeked', ready); if(my !== pvSeq) return; pvReady = true; pvVideo.style.visibility = 'visible'; const p = pvVideo.play(); if(p && p.catch) p.catch(() => {}); };
+    pvVideo.addEventListener('seeked', ready);
+    setTimeout(ready, 1500);
+    try{ pvVideo.currentTime = c.trimStart || 0; }catch(e){ ready(); }
+  };
+  if(i === 0) pvVideo.style.visibility = 'hidden';          // no flash of the wrong frame before the first seek lands
+  if(pvVideo.dataset.url !== c.url){ pvVideo.dataset.url = c.url; pvVideo.src = pvSrc(c); }
+  if(pvVideo.readyState >= 1) seekNow(); else pvVideo.addEventListener('loadedmetadata', seekNow, { once: true });
+}
+pvVideo.addEventListener('timeupdate', () => { if(pvIdx >= 0 && pvReady && pvCur && pvCur.kind === 'video' && pvVideo.currentTime >= pvEnd(pvCur) - 0.04) pvPlay(pvIdx + 1); });
+pvVideo.addEventListener('ended', () => { if(pvIdx >= 0 && pvReady) pvPlay(pvIdx + 1); });
+function pvCloseFn(){ clearTimeout(pvTimer); pvSeq++; pvIdx = -1; pvCur = null; pvReady = false; try{ pvVideo.pause(); }catch(e){} $('pvWrap').style.display = 'none'; $('previewBtn').textContent = '▶ Preview the cut'; }
+$('pvClose').addEventListener('click', pvCloseFn);
+$('previewBtn').addEventListener('click', () => {
+  const list = pvList(); if(!list.length || building) return;
+  const vertical = document.querySelector('input[name=aspect]:checked').value === 'vertical';
+  const stage = $('pvStage');
+  stage.className = 'pvstage' + (vertical && document.querySelector('input[name=fit]:checked').value === 'fill' ? ' fill' : '');
+  stage.style.aspectRatio = vertical ? '9 / 16' : ((list[0].w && list[0].h) ? `${list[0].w} / ${list[0].h}` : '16 / 9');
+  $('pvWrap').style.display = 'block';
+  pvVideo.muted = document.querySelector('input[name=audioMode]:checked').value !== 'original';
+  // iOS only lets a video start with sound from inside a tap: start the first video piece right here,
+  // then every later play() on the same element is allowed.
+  const fv = list.find(c => c.kind === 'video');
+  if(fv){ pvVideo.style.visibility = 'hidden'; pvVideo.dataset.url = fv.url; pvVideo.src = pvSrc(fv); const p = pvVideo.play(); if(p && p.catch) p.catch(() => {}); }
+  pvPlay(0);
+  $('pvWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+
 // caption presets
 CAPTION_PRESETS.forEach(t => {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = t;
-  b.onclick = () => { $('captionText').value = t; };
+  b.onclick = () => { $('captionText').value = t; saveSession(); };
   $('capChips').appendChild(b);
 });
 
@@ -714,22 +879,54 @@ function renderSuggestions(c, panel){
   upd();
   add.onclick = () => {
     const idx = clips.indexOf(c); if(idx < 0) return;
-    const pieces = c.aiSugs.filter(s => s.on).map(sg => ({ ...c, id: idCounter++, trimStart: sg.start, trimEnd: sg.end, open: false, aiOpen: false, aiSugs: null, aiFrames: null, label: sg.label }));
+    const pieces = c.aiSugs.filter(s => s.on).map(sg => ({ ...c, id: idCounter++, trimStart: sg.start, trimEnd: sg.end, open: false, aiOpen: false, aiSugs: null, aiFrames: null, label: sg.label, text: sg.label || '' }));
     clips.splice(idx, 1, ...pieces);
     renderClips();
   };
 }
 
 /* ═══════════════════ CLAUDE: WRITE THE CAPTION + POSTS ═══════════════════ */
+// One small contact sheet of the reel as it is cut now (one frame from the middle of each piece, in order),
+// so the copy describes what is actually in the video rather than only the one-line description.
+async function reelSheet(max){
+  const list = pvList(); if(!list.length) return null;
+  const pick = list.length <= max ? list : Array.from({ length: max }, (_, k) => list[Math.round(k * (list.length - 1) / (max - 1))]);
+  const TW = 240, TH = 426, cols = 4, rows = Math.ceil(pick.length / cols);
+  const cv = document.createElement('canvas'); cv.width = cols * TW; cv.height = rows * TH;
+  const x = cv.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, cv.width, cv.height);
+  let drawn = 0;
+  for(let k = 0; k < pick.length; k++){
+    const c = pick[k]; let src = null, sw = 0, sh = 0;
+    try{
+      if(c.kind === 'image'){
+        src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('img')); im.src = c.url; });
+        sw = src.naturalWidth; sh = src.naturalHeight;
+      } else {
+        const g = await grabFrames(c, [Math.round(((c.trimStart || 0) + clipDur(c) / 2) * 10) / 10], 320);
+        src = g.frames[0]; sw = g.w; sh = g.h;
+      }
+    }catch(e){ continue; }
+    if(!src || !sw || !sh) continue;
+    const sc = Math.min(TW / sw, TH / sh), w = sw * sc, h = sh * sc;
+    x.drawImage(src, (k % cols) * TW + (TW - w) / 2, Math.floor(k / cols) * TH + (TH - h) / 2, w, h);
+    drawn++;
+  }
+  if(!drawn) return null;
+  return { data: cv.toDataURL('image/jpeg', 0.72).split(',')[1], mediaType: 'image/jpeg', count: drawn };
+}
 $('writeBtn').addEventListener('click', writeCopy);
 $('aboutText').addEventListener('keydown', e => { if(e.key === 'Enter') writeCopy(); });
 async function writeCopy(){
   const about = $('aboutText').value.trim(), msg = $('writeMsg'), btn = $('writeBtn');
-  if(!about){ msg.textContent = 'Say what the video is about first.'; return; }
-  btn.disabled = true; msg.textContent = 'Writing…';
+  if(!about && !pvList().length){ msg.textContent = 'Add your clips first, or say what the video is about.'; return; }
+  btn.disabled = true; msg.textContent = pvList().length ? 'Looking at your clips…' : 'Writing…';
   try{
+    let sheet = null;
+    try{ sheet = await reelSheet(8); }catch(e){ sheet = null; }      // frames are a bonus; never block the copy on them
+    if(!about && !sheet) throw new Error('could not read the clips — type a line about the video and try again');
+    msg.textContent = 'Writing…';
     const r = await fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: localStorage.getItem(TOKEN_KEY), action: 'copy', about }) });
+      body: JSON.stringify({ token: localStorage.getItem(TOKEN_KEY), action: 'copy', about, sheet }) });
     const d = await r.json();
     if(!d.ok) throw new Error(d.error || ('HTTP ' + r.status));
     if(d.caption) $('captionText').value = d.caption;
@@ -930,6 +1127,34 @@ async function makeOverlayPNG(text, W, H, position, watermark){
   }
   return new Promise(resolve => canvas.toBlob(b => b.arrayBuffer().then(buf => resolve(new Uint8Array(buf))), 'image/png'));
 }
+// Per-clip text. One PNG holding a strip per piece of the reel, stacked top to bottom; the build crops the
+// strip for whichever piece is on screen. Same look as the main caption (makeOverlayPNG) — keep them in step.
+const BAND_LINES = 4;
+async function makeTextBandPNG(texts, W, position){
+  const fontSize = Math.round(W * 0.06), lh = fontSize * 1.3;
+  const bandH = makeEven(Math.ceil(lh * BAND_LINES) + 2);
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = bandH * texts.length;
+  if(canvas.width * canvas.height > 16000000) throw new Error('Too many pieces for per-clip text at this quality. Pick Fast or Draft, or clear some clip text.');
+  const ctx = canvas.getContext('2d'); ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.font = `800 ${fontSize}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const maxWidth = W * 0.86;
+  texts.forEach((text, k) => {
+    if(!text) return;
+    const words = text.split(/\s+/); let lines = [], cur = '';
+    for(const w of words){ const t = cur ? cur + ' ' + w : w; if(ctx.measureText(t).width > maxWidth && cur){ lines.push(cur); cur = w; } else cur = t; }
+    if(cur) lines.push(cur);
+    lines = lines.slice(0, BAND_LINES);
+    const top = k * bandH, totalH = lines.length * lh;
+    const startY = position === 'top' ? top + lh / 2 : top + bandH - totalH + lh / 2;
+    lines.forEach((line, i) => {
+      const y = startY + i * lh, tw = ctx.measureText(line).width, padX = fontSize * 0.45;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(W / 2 - tw / 2 - padX, y - lh / 2, tw + padX * 2, lh);
+      ctx.fillStyle = '#ffffff'; ctx.fillText(line, W / 2, y);
+    });
+  });
+  const png = await new Promise(resolve => canvas.toBlob(b => b.arrayBuffer().then(buf => resolve(new Uint8Array(buf))), 'image/png'));
+  return { png, bandH };
+}
 async function makeEndCard(W, H){
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
@@ -955,7 +1180,8 @@ buildBtn.addEventListener('click', () => build());   // not `build` — the clic
 
 async function build(forceST){
   if(building && !forceST) return;
-  building = true;
+  pvCloseFn();                                   // don't leave a video playing under a render
+  building = true; $('previewBtn').disabled = true;
   buildBtn.disabled = true; buildBtn.textContent = 'Working…';
   $('progressWrap').style.display = 'block';
   $('result').style.display = 'none';
@@ -1101,9 +1327,14 @@ async function build(forceST){
     }
 
     // ── overlay: caption + watermark in one PNG ──
-    if(captionText || watermark){
+    // v6: when any clip has its own text, the words move to a second, time-switched overlay (below) and this
+    // static PNG carries the watermark only. With no clip text this path is exactly what it always was.
+    const clipTexts = items.map(c => c.synthetic ? '' : String(c.text || '').trim());
+    const perClipText = clipTexts.some(Boolean);
+    const staticCaption = perClipText ? '' : captionText;
+    if(staticCaption || watermark){
       setStatus('Drawing caption…');
-      await ffmpeg.writeFile('overlay.png', await makeOverlayPNG(captionText, W, H, capPos, watermark));
+      await ffmpeg.writeFile('overlay.png', await makeOverlayPNG(staticCaption, W, H, capPos, watermark));
       written.push('overlay.png');
       const idx = nextInputIdx++;
       args.push('-threads', '1', '-loop', '1', '-i', 'overlay.png');
@@ -1111,6 +1342,28 @@ async function build(forceST){
       const hideAt = endcard ? (totalDur - ENDCARD_SECS + (transition === 'dissolve' ? XFADE/2 : 0)) : null;
       filters.push(`${vlabel}[${idx}:v]overlay=0:0:shortest=1${hideAt ? `:enable='lt(t,${hideAt.toFixed(3)})'` : ''}[vout]`);
       vlabel = '[vout]';
+    }
+    if(perClipText){
+      // Each piece shows its own text; a piece without any shows the main caption; the end card shows none.
+      // ONE extra looped-PNG input (video only — nothing here touches audio or the clip inputs): a tall image
+      // with one strip per piece, and `crop` slides down a strip at each cut.
+      setStatus('Drawing clip text…');
+      const band = await makeTextBandPNG(items.map((c, i) => c.synthetic ? '' : (clipTexts[i] || captionText)), W, capPos);
+      await ffmpeg.writeFile('cliptext.png', band.png);
+      written.push('cliptext.png');
+      const idx = nextInputIdx++;
+      args.push('-threads', '1', '-loop', '1', '-framerate', '10', '-i', 'cliptext.png');
+      const cuts = []; let acc = 0;
+      for(let k = 1; k < n; k++){
+        acc += meta[k-1].duration - (transition === 'dissolve' ? XFADE : 0);
+        cuts.push(acc + (transition === 'dissolve' ? XFADE / 2 : 0));      // switch mid-dissolve
+      }
+      const sel = cuts.length ? cuts.map(t => `gte(t,${t.toFixed(3)})`).join('+') : '0';
+      const bandY = capPos === 'top' ? Math.round(H * 0.14) : Math.round(H * 0.86) - band.bandH;
+      filters.push(`[${idx}:v]crop=${W}:${band.bandH}:0:'${band.bandH}*(${sel})'[ctext]`);
+      filters.push(`${vlabel}[ctext]overlay=0:${bandY}:shortest=1[vtxt]`);
+      vlabel = '[vtxt]';
+      log(`clip text: ${clipTexts.filter(Boolean).length} piece(s) with their own text, cuts at ${cuts.map(t => t.toFixed(2)).join(', ') || '—'}`);
     }
 
     // ── primary audio ──
