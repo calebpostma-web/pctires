@@ -1154,9 +1154,10 @@
     </div>
     <div class="cam-preview" id="camPreview">
       <div style="font-size:36px; opacity:.5;">📷</div>
-      <div class="cam-hint">Tap below to open camera</div>
+      <div class="cam-hint">Take a photo, or pick one from your gallery</div>
     </div>
     <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="handleCamCapture(event)">
+    <input type="file" id="galInput" accept="image/*" style="display:none" onchange="handleCamCapture(event)">
     <div class="vin-typein-row">
       <div class="vin-or">— or type it in —</div>
       <label for="vinTypeIn">VIN (17 characters)</label>
@@ -1167,7 +1168,8 @@
     </div>
     <div class="modal-btn-row">
       <button class="modal-btn secondary" onclick="closeCamera()">Cancel</button>
-      <button class="modal-btn primary" onclick="document.getElementById('camInput').click()">Take Photo</button>
+      <button class="modal-btn secondary" onclick="document.getElementById('galInput').click()">Gallery</button>
+      <button class="modal-btn primary" onclick="document.getElementById('camInput').click()">Camera</button>
     </div>
   </div>
 </div>
@@ -2615,13 +2617,14 @@ function updateLastSeen() {
    ═══════════════════════════════════════════════════════════════ */
 function openCamera() {
   document.getElementById('camPreview').innerHTML =
-    '<div style="font-size:36px; opacity:.5;">📷</div><div class="cam-hint">Tap below to open camera</div>';
+    '<div style="font-size:36px; opacity:.5;">📷</div><div class="cam-hint">Take a photo, or pick one from your gallery</div>';
   document.getElementById('cameraModal').hidden = false;
 }
 
 function closeCamera() {
   document.getElementById('cameraModal').hidden = true;
   document.getElementById('camInput').value = '';
+  document.getElementById('galInput').value = '';
 }
 
 // Resize a data-URL image on a canvas. Returns a JPEG data URL, or the input
