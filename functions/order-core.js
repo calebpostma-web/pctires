@@ -61,6 +61,27 @@ async function recordDone(env, key, result) {
   }
 }
 
+// ─── Atomic claim (D1) ─────────────────────────────────────────────────────────
+// KV is eventually consistent: on a card order the browser path and the Stripe
+// webhook arrive within milliseconds, both read "nothing" from KV, and both sent
+// the emails (Dec 2026: about half of card orders gave Caleb and the customer two
+// copies). D1 is strongly consistent, so exactly one caller gets this claim.
+// A claim older than 24h can be taken again (same window as the KV marker).
+// If D1 is missing or errors, fall back to the KV check alone (old behaviour).
+async function claimOrder(env, key) {
+  const db = env && env.INVOICE_DB;
+  if (!db || !key) return true;
+  try {
+    await db.prepare('CREATE TABLE IF NOT EXISTS order_claims (key TEXT PRIMARY KEY, at TEXT NOT NULL)').run();
+    const r = await db.prepare("INSERT INTO order_claims (key, at) VALUES (?1, datetime('now')) " +
+      "ON CONFLICT(key) DO UPDATE SET at = excluded.at WHERE order_claims.at < datetime('now', '-1 day')").bind(String(key)).run();
+    return !!(r && r.meta && r.meta.changes > 0);
+  } catch (e) {
+    console.error('Order claim (D1) failed, using KV dedup only:', e.message);
+    return true;
+  }
+}
+
 // ─── MD5 hash (pure JS, needed for orderHash — Web Crypto doesn't support MD5) ─
 function md5(string) {
   function cmn(q,a,b,x,s,t){a=(((a+q)>>>0)+((x+t)>>>0))>>>0;return((((a<<s)|(a>>>(32-s)))>>>0)+b)>>>0;}
@@ -853,6 +874,10 @@ export async function processOrder(order, env) {
   if (existing) {
     console.log('Duplicate order suppressed for key:', key);
     return { ...existing, duplicate: true };
+  }
+  if (!(await claimOrder(env, key))) {
+    console.log('Duplicate order suppressed (D1 claim) for key:', key);
+    return { success: true, orderNumber: order.orderNumber, pending: true, duplicate: true };
   }
 
   // Reserve the key IMMEDIATELY — before placing the TDG order or sending any email —
