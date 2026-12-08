@@ -764,6 +764,13 @@ function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
 
   ${readerLink ? readerLink.html : ''}
 
+  ${order.invoiceNumber ? `
+  <!-- Edit the invoice in AI Bookkeeper (shop copy only): add TPMS, take off install, change a price, then save and send -->
+  <div style="margin:0 0 16px;text-align:center">
+    <a href="https://aibookkeeper.ca/app#invoice=${encodeURIComponent(order.invoiceNumber)}&order=${encodeURIComponent(order.orderNumber || '')}" style="display:inline-block;background:#ffffff;color:#111111;border:2px solid #111111;text-decoration:none;font-weight:800;font-size:14px;padding:10px 22px">&#9999;&#65039; Edit invoice #${order.invoiceNumber}</a>
+    <div style="font-size:12px;color:#666;margin-top:6px">Opens AI Bookkeeper. Add a TPMS, take off install, change a price, then save and send. The books follow.</div>
+  </div>` : ''}
+
   ${cost ? `
   <!-- PC Tires cost (TDG) -->
   <div style="${cardStyle}">
