@@ -139,6 +139,12 @@ export function methodLabel(charge) {
     const brand = c.brand === 'amex' ? 'Amex' : c.brand === 'mastercard' ? 'Mastercard' : cap(c.brand || 'Card');
     return brand + (c.funding === 'debit' ? ' Debit' : '') + (c.last4 ? ' •••• ' + c.last4 : '');
   }
+  if (d.type === 'card') {
+    // A card charged without the reader: today that is only a card on file.
+    const c = d.card || {};
+    const brand = c.brand === 'amex' ? 'Amex' : c.brand === 'mastercard' ? 'Mastercard' : cap(c.brand || 'Card');
+    return brand + (c.last4 ? ' •••• ' + c.last4 : '') + ' (card on file)';
+  }
   return d.type ? cap(d.type) : 'Card';
 }
 

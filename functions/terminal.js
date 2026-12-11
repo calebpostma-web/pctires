@@ -18,6 +18,9 @@
  *   refund_status { ownerToken, pi }
  *   paid_other { ownerToken, method: etransfer|cash, rid, (o,t) | (desc, preTax, name, email) }
  *                                  balance / walk-in paid by e-transfer or cash (no reader)
+ *   cof_charge { ownerToken, customer, rid, (o,t) | (desc, preTax, name, email) }
+ *                                  charges a customer's card on file (saved through /card-on-file)
+ *                                  for an order balance or a walk-in amount; recorded like a reader payment
  *
  * Invoice numbers (invoice-core.js, D1 INVOICE_DB): live mode only. Walk-ins get
  * the next number when paid; order payments go on the order's invoice. Test mode
@@ -41,7 +44,7 @@ import {
 } from './reader-core.js';
 import { issueInvoice, findInvoice, recordPayment, setInvoiceEmail } from './invoice-core.js';
 
-const SHOP_EMAIL = 'postmacontracting@gmail.com';
+export const SHOP_EMAIL = 'postmacontracting@gmail.com';
 const FROM_EMAIL = 'PC Tires <orders@pctires.ca>';
 const REPLY_TO = 'contact@pctires.ca';
 const HST_RATE = 0.13;
@@ -49,16 +52,16 @@ const MAX_WALKIN = 20000;
 const PAY_TTL = 365 * 24 * 3600;
 const SHOP_ADDRESS = { line1: '7144 Grande River Line', city: 'Pain Court', state: 'ON', postal_code: 'N0P 1M0', country: 'CA' };
 
-function json(obj, status = 200) {
+export function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
 
-const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, max);
+export const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, max);
 
-function cfg(env) {
+export function cfg(env) {
   const live = String(env.TERMINAL_MODE || '').toLowerCase() === 'live';
   return { live, mode: live ? 'live' : 'test', key: live ? env.STRIPE_SECRET : env.STRIPE_SECRET_TEST };
 }
@@ -78,9 +81,9 @@ function flatten(obj, prefix, out) {
   }
 }
 
-async function stripe(c, method, path, params) {
+export async function stripe(c, method, path, params, headers) {
   let url = 'https://api.stripe.com/v1/' + path;
-  const opt = { method, headers: { Authorization: 'Bearer ' + c.key } };
+  const opt = { method, headers: { Authorization: 'Bearer ' + c.key, ...(headers || {}) } };
   if (params) {
     const body = new URLSearchParams();
     flatten(params, '', body);
@@ -97,6 +100,8 @@ async function stripe(c, method, path, params) {
   if (!res.ok) {
     const e = new Error((data && data.error && data.error.message) || ('Stripe error ' + res.status));
     e.code = data && data.error && data.error.code;
+    e.declineCode = data && data.error && data.error.decline_code;
+    e.pi = data && data.error && data.error.payment_intent && data.error.payment_intent.id;
     e.httpStatus = res.status;
     throw e;
   }
@@ -104,15 +109,15 @@ async function stripe(c, method, path, params) {
 }
 
 // ─── KV helpers ───────────────────────────────────────────────────────────────
-async function kvGet(env, key) {
+export async function kvGet(env, key) {
   if (!env.ORDERS_KV) return null;
   try { return await env.ORDERS_KV.get(key); } catch (e) { return null; }
 }
-async function kvPut(env, key, val, ttl) {
+export async function kvPut(env, key, val, ttl) {
   if (!env.ORDERS_KV) return;
   try { await env.ORDERS_KV.put(key, val, ttl ? { expirationTtl: ttl } : undefined); } catch (e) { console.error('KV put', key, e); }
 }
-async function kvDel(env, key) {
+export async function kvDel(env, key) {
   if (!env.ORDERS_KV) return;
   try { await env.ORDERS_KV.delete(key); } catch (e) {}
 }
@@ -268,7 +273,7 @@ async function getReaderId(env, c, fresh) {
 }
 
 // Runs fn(readerId); if the cached reader no longer exists, looks it up again once.
-async function withReader(env, c, fn) {
+export async function withReader(env, c, fn) {
   const id = await getReaderId(env, c, false);
   try {
     return await fn(id);
@@ -281,7 +286,7 @@ async function withReader(env, c, fn) {
   }
 }
 
-function friendlyStripeError(e) {
+export function friendlyStripeError(e) {
   const code = e && e.code;
   if (code === 'terminal_reader_busy') return 'The reader is busy with another payment. Finish or cancel that one first.';
   if (code === 'terminal_reader_offline') return 'The reader is offline. Check that it is on and connected to the shop Wi-Fi.';
@@ -296,7 +301,7 @@ function shopDate(d) {
   } catch (e) { return ''; }
 }
 
-async function sendResend(env, payload) {
+export async function sendResend(env, payload) {
   if (!env.RESEND_API_KEY) return false;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -510,7 +515,7 @@ async function actCharge(env, c, auth, body) {
   return json({ ...out, preTax, hst, total });
 }
 
-async function readerAction(env, c) {
+export async function readerAction(env, c) {
   try {
     const id = await getReaderId(env, c, false);
     const reader = await stripe(c, 'GET', 'terminal/readers/' + id);
@@ -712,6 +717,78 @@ async function actPaidOther(env, c, auth, body) {
   return json({ state: 'succeeded', label, amount: total, invoice, receipt, preTax, hst, total });
 }
 
+// ─── Card on file ─────────────────────────────────────────────────────────────
+// The card was saved with the customer's written agreement (functions/card-on-file.js).
+// Owner login required: this takes money with nobody at the reader. `rid` is a one-time id
+// from the page and goes to Stripe as the idempotency key, so a double tap charges once.
+// The payment carries the same metadata as a reader payment, so finalizeSuccess records it
+// (invoice number, D1 payment, receipt) and refunds work from the same list.
+export async function cofIndex(env, c) {
+  try { const a = JSON.parse((await kvGet(env, `cof:${c.mode}:index`)) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+async function actCofCharge(env, c, auth, body) {
+  if (!auth.owner) return json({ error: 'Log in on this device to charge a card on file.', needLogin: true }, 401);
+  const rid = clean(body.rid, 40);
+  if (!/^[A-Za-z0-9-]{8,40}$/.test(rid)) return json({ error: 'Invalid request. Refresh the page and try again.' }, 400);
+  const who = (await cofIndex(env, c)).find((x) => x.id === clean(body.customer, 60) && x.pm);
+  if (!who) return json({ error: 'That customer has no card on file.' }, 404);
+
+  let amount, description, metadata;
+  if (auth.order) {
+    await reconcilePending(env, c, auth.order);
+    const st = await loadOrder(env, c, auth.order);
+    if (!st) return json({ error: 'Order not found.' }, 404);
+    if (st.due <= 0) return json({ error: 'This order is already paid in full.' }, 409);
+    const s = st.snap;
+    if (s.debitOnly) return json({ error: 'This order is debit only (discount pricing), so a card on file cannot be used.' }, 400);
+    const emailErr = await applyReceiptEmail(env, c, st, body.email);
+    if (emailErr) return json({ error: emailErr }, 400);
+    amount = st.due;
+    description = clean(`PC Tires ${s.orderNumber} balance — ${s.customerName} (card on file)`, 300);
+    metadata = { source: 'pctires-reader', kind: 'order', order: s.orderNumber, mode: c.mode,
+      customer: clean(s.customerName, 100), email: clean(s.customerEmail, 200), cof: who.id };
+  } else {
+    const desc = clean(body.desc, 200);
+    const preTax = r2(body.preTax);
+    if (!desc) return json({ error: 'Add a short description (what the payment is for).' }, 400);
+    if (!(preTax >= 1) || preTax > MAX_WALKIN) return json({ error: 'Enter a price before HST between $1 and $' + MAX_WALKIN + '.' }, 400);
+    const hst = r2(preTax * HST_RATE);
+    amount = r2(preTax + hst);
+    const name = clean(body.name, 100) || clean(who.name, 100);
+    const email = clean(body.email, 200) || clean(who.email, 200);
+    if (email && !EMAIL_RE.test(email)) return json({ error: 'That email address doesn\'t look right. Fix it or clear the box.' }, 400);
+    description = clean(`PC Tires — ${desc}${name ? ' — ' + name : ''} (card on file)`, 300);
+    metadata = { source: 'pctires-reader', kind: 'walkin', mode: c.mode,
+      desc, pre_tax: preTax.toFixed(2), hst: hst.toFixed(2), customer: name, email, cof: who.id };
+  }
+
+  let pi;
+  try {
+    pi = await stripe(c, 'POST', 'payment_intents', {
+      amount: Math.round(amount * 100), currency: 'cad',
+      customer: who.id, payment_method: who.pm, payment_method_types: ['card'],
+      off_session: true, confirm: true,
+      description, metadata, expand: ['latest_charge'],
+    }, { 'Idempotency-Key': 'cof-' + rid });
+  } catch (e) {
+    // A declined off-session charge leaves an open PaymentIntent behind: cancel it.
+    if (e.pi) await stripe(c, 'POST', 'payment_intents/' + e.pi + '/cancel').catch(() => {});
+    if (e.code === 'authentication_required' || e.declineCode === 'authentication_required') {
+      return json({ error: 'The bank wants the customer to approve this one. Send a pay link, or take the card on the reader.' }, 400);
+    }
+    if (e.code === 'card_declined' || e.code === 'expired_card' || e.code === 'incorrect_cvc' || e.code === 'processing_error') {
+      return json({ error: 'The card on file was declined' + (e.declineCode ? ' (' + String(e.declineCode).replace(/_/g, ' ') + ')' : '') + '. Nothing was charged.' }, 400);
+    }
+    throw e;
+  }
+  if (pi.status !== 'succeeded') {
+    await stripe(c, 'POST', 'payment_intents/' + pi.id + '/cancel').catch(() => {});
+    return json({ error: 'The card on file could not be charged without the customer (' + pi.status.replace(/_/g, ' ') + '). Nothing was charged. Send a pay link, or take the card on the reader.' }, 400);
+  }
+  const done = await finalizeSuccess(env, c, pi);
+  return json({ state: 'succeeded', ...done });
+}
+
 // ─── Entry ────────────────────────────────────────────────────────────────────
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -738,6 +815,7 @@ export async function onRequestPost(context) {
       case 'refund': return await actRefund(env, c, auth, body);
       case 'refund_status': return await actRefundStatus(env, c, auth, body);
       case 'paid_other': return await actPaidOther(env, c, auth, body);
+      case 'cof_charge': return await actCofCharge(env, c, auth, body);
       default: return json({ error: 'Unknown action.' }, 400);
     }
   } catch (e) {

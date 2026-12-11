@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0a0a0a">
+<title>Card on file · PC Tires</title>
+<link rel="icon" href="/favicon-32.png">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;900&family=Barlow:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--black:#0a0a0a;--card:#161616;--raised:#1d1d1d;--border:#2a2a2a;--muted:#8a8a8a;--light:#cfcfcf;--white:#f4f4f4;--yellow:#f5c518;--green:#22c55e;--red:#ef4444}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--black);color:var(--white);font-family:'Barlow',sans-serif;font-size:17px;line-height:1.5;min-height:100vh;padding:0 16px 40px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--border);margin-bottom:16px}
+.logo{font-family:'Barlow Condensed',sans-serif;font-size:22px;font-weight:900;letter-spacing:3px}
+.logo span{color:var(--yellow)}
+.badge{font-size:11px;font-weight:800;letter-spacing:1px;padding:4px 8px;border-radius:3px;text-transform:uppercase;background:#78350f;color:#fde68a}
+.wrap{max-width:520px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--border);border-top:3px solid var(--yellow);border-radius:4px;padding:18px;margin-bottom:16px}
+h1{font-family:'Barlow Condensed',sans-serif;font-size:28px;font-weight:900;letter-spacing:.5px;margin-bottom:6px;line-height:1.15}
+.sub{color:var(--light);font-size:16px;margin-bottom:14px}
+ul{margin:0 0 6px 20px}li{margin-bottom:9px;color:var(--light);font-size:15.5px}
+.agree{display:flex;gap:12px;align-items:flex-start;margin:16px 0 4px;padding:14px;background:var(--raised);border:1px solid var(--border);border-radius:4px;cursor:pointer}
+.agree input{width:26px;height:26px;flex:none;margin-top:1px;accent-color:#f5c518}
+.agree span{font-weight:700}
+.btn{display:block;width:100%;padding:17px;margin-top:14px;border:0;border-radius:4px;font-family:inherit;font-size:19px;font-weight:800;cursor:pointer;background:var(--yellow);color:#111}
+.btn:disabled{opacity:.45;cursor:default}
+.note{font-size:14px;color:var(--muted);margin-top:12px}
+.err{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);color:#fca5a5;padding:10px 12px;border-radius:3px;font-size:15px;margin-top:12px}
+.hide{display:none!important}
+.big{font-size:60px;line-height:1;color:var(--green);margin-bottom:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><div class="logo"><span>PC</span> TIRES</div><span id="test" class="badge hide">Test mode</span></div>
+
+  <div class="card" id="ask">
+    <h1 id="hello">Keep a card on file</h1>
+    <div class="sub" id="lead">Loading…</div>
+    <div id="form" class="hide">
+      <ul id="terms"></ul>
+      <label class="agree"><input type="checkbox" id="ok"><span>I agree, and I am allowed to use this card.</span></label>
+      <button class="btn" id="go" disabled>Add my card</button>
+      <div class="note">The next page is Stripe's, the company that processes PC Tires' card payments. PC Tires never sees or stores your card number.</div>
+    </div>
+    <div class="err hide" id="err"></div>
+  </div>
+
+  <div class="card hide" id="done">
+    <div class="big">✓</div>
+    <h1 id="doneTitle">Your card is on file</h1>
+    <div class="sub" id="doneSub"></div>
+    <div class="note">Text PC Tires the tires you want at 519-397-4686. You get an emailed receipt for every charge. To remove your card, text or call the same number.</div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var code = (qs.get('c') || '').toUpperCase(), session = qs.get('s') || '';
+  var $ = function (id) { return document.getElementById(id); };
+  function show(el, on) { el.classList.toggle('hide', !on); }
+  function err(msg) { $('err').textContent = msg || ''; show($('err'), !!msg); }
+  function api(action, extra) {
+    return fetch('/card-on-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ action: action, code: code }, extra || {})) })
+      .then(function (r) { return r.json().catch(function () { return { error: 'Server error (' + r.status + ')' }; }); })
+      .catch(function () { return { error: 'No connection. Check your internet and try again.' }; });
+  }
+  function finished(d) {
+    show($('ask'), false); show($('done'), true);
+    $('doneSub').textContent = 'PC Tires will charge your ' + d.brand + ' ending ' + d.last4 + ' only for the orders you place.';
+  }
+  function finish(tries) {
+    $('lead').textContent = 'Saving your card…';
+    api('invite_done', { session: session }).then(function (d) {
+      if (d.ok) return finished(d);
+      if (d.waiting && tries < 8) return setTimeout(function () { finish(tries + 1); }, 1500);
+      $('lead').textContent = '';
+      err(d.error || 'Your card was not saved. Tap the link from PC Tires again, or call 519-397-4686.');
+    });
+  }
+  if (!code) { $('lead').textContent = ''; return err('This page needs the link PC Tires texted you.'); }
+  api('invite_info').then(function (d) {
+    if (d.error) { $('lead').textContent = ''; return err(d.error); }
+    show($('test'), !!d.test);
+    if (d.done) return finished(d.done);
+    if (session) return finish(0);
+    $('hello').textContent = 'Keep a card on file with PC Tires';
+    $('lead').textContent = 'For ' + d.name + '. Add your card once, then just text us the tires you want.';
+    var ul = $('terms'); ul.innerHTML = '';
+    d.terms.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+    show($('form'), true);
+  });
+  $('ok').onchange = function () { $('go').disabled = !$('ok').checked; };
+  $('go').onclick = function () {
+    err(''); $('go').disabled = true; $('go').textContent = 'Opening the secure page…';
+    api('invite_start', { agree: $('ok').checked === true }).then(function (d) {
+      if (d.url) { location.href = d.url; return; }
+      $('go').disabled = false; $('go').textContent = 'Add my card';
+      err(d.error || 'Something went wrong. Try again.');
+    });
+  };
+})();
+</script>
+</body>
+</html>

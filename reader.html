@@ -79,6 +79,7 @@ details summary::-webkit-details-marker{display:none}
     </div>
     <div class="note warn hide" id="oDebitOnly">Debit only on this order (discount pricing). The reader will refuse credit cards.</div>
     <button class="btn" id="oSend">Send to reader</button>
+    <button class="btn ghost hide" id="oFile">Charge a card on file</button>
     <button class="btn ghost" id="oOther">Paid another way (e-transfer / cash)</button>
     <div class="err hide" id="oErr"></div>
   </div>
@@ -104,9 +105,31 @@ details summary::-webkit-details-marker{display:none}
       <label for="wEmail">Email for receipt <span style="font-weight:400;color:var(--muted)">(blank = shop inbox)</span></label>
       <input id="wEmail" type="email" maxlength="200" autocomplete="off">
       <button class="btn" id="wSend" disabled>Send to reader</button>
+      <button class="btn ghost hide" id="wFile" disabled>Charge a card on file</button>
       <button class="btn ghost" id="wOther" disabled>Paid another way (e-transfer / cash)</button>
     </div>
     <div class="err hide" id="wErr"></div>
+  </div>
+
+  <!-- Cards on file -->
+  <div class="card hide" id="cofCard">
+    <details id="cofDet">
+      <summary>Cards on file ▾</summary>
+      <div class="note">For customers who text their orders. Stripe holds the card; this page only ever shows the last four digits.</div>
+      <div id="cofList" style="margin-top:8px"></div>
+      <div id="cofOpen"></div>
+      <h3 style="font-size:15px;font-weight:800;margin-top:16px">Add a customer's card</h3>
+      <label for="cName">Customer (person or company)</label>
+      <input id="cName" maxlength="100" autocomplete="off">
+      <label for="cPhone">Mobile number</label>
+      <input id="cPhone" type="tel" inputmode="tel" maxlength="20" autocomplete="off">
+      <label for="cEmail">Email for receipts</label>
+      <input id="cEmail" type="email" maxlength="200" autocomplete="off" inputmode="email">
+      <button class="btn" id="cLink">Text them a link to add their card</button>
+      <label style="display:flex;gap:10px;align-items:flex-start;font-weight:600;margin-top:16px"><input type="checkbox" id="cAgreed" style="width:22px;height:22px;flex:none;padding:0"><span>They are here with the card, and agreed in writing (a text or email) to keep it on file.</span></label>
+      <button class="btn ghost" id="cTap" disabled>Save their card on the reader now</button>
+      <div class="err hide" id="cErr"></div>
+    </details>
   </div>
 
   <!-- Refunds -->
@@ -223,7 +246,7 @@ details summary::-webkit-details-marker{display:none}
     show($('orderCard'), true);
     $('oSub').textContent = 'Loading…';
     api('order').then(function (r) {
-      if (r.error) { $('oSub').textContent = ''; err($('oErr'), r.error); show($('oSend'), false); show($('oOther'), false); show($('oEmailBox'), false); show($('oDueBox'), false); return; }
+      if (r.error) { $('oSub').textContent = ''; err($('oErr'), r.error); show($('oSend'), false); show($('oOther'), false); show($('oFile'), false); show($('oEmailBox'), false); show($('oDueBox'), false); return; }
       var o = r.order;
       $('oTitle').textContent = 'Order ' + o.number;
       $('oSub').textContent = [o.invoice ? 'Invoice #' + o.invoice : '', o.customerName, o.vehicle].filter(Boolean).join(' · ');
@@ -241,6 +264,9 @@ details summary::-webkit-details-marker{display:none}
       show($('oDebitOnly'), !!o.debitOnly && !paid);
       show($('oSend'), !paid);
       show($('oOther'), !paid);
+      window._orderOk = !paid && !o.debitOnly;
+      window._orderWho = { name: o.customerName || '', email: o.customerEmail || '' };
+      cofButtons();
       show($('oEmailBox'), !paid);
       if (!paid && document.activeElement !== $('oEmail')) $('oEmail').value = o.customerEmail || '';
       window._orderDue = o.due;
@@ -311,6 +337,7 @@ details summary::-webkit-details-marker{display:none}
     $('wSend').textContent = tot > 0 ? 'Send ' + money(tot) + ' to reader' : 'Send to reader';
     $('wSend').disabled = !(pre >= 1 && $('wDesc').value.trim());
     $('wOther').disabled = $('wSend').disabled;
+    $('wFile').disabled = $('wSend').disabled;
   }
   ['wPre', 'wDesc'].forEach(function (id) { $(id).addEventListener('input', walkCalc); });
   function walkReset() { ['wDesc', 'wPre', 'wName', 'wEmail'].forEach(function (id) { $(id).value = ''; }); walkCalc(); loadRecent(); }
@@ -327,8 +354,8 @@ details summary::-webkit-details-marker{display:none}
 
   // ── Login ─────────────────────────────────────────────────────────────────
   function setLoggedIn(on) {
-    show($('loginBox'), !on); show($('walkForm'), on); show($('refCard'), on); show($('logout'), on);
-    if (on) loadRecent();
+    show($('loginBox'), !on); show($('walkForm'), on); show($('refCard'), on); show($('logout'), on); show($('cofCard'), on);
+    if (on) { loadRecent(); loadCof(); } else { COF = []; cofButtons(); }
   }
   function logout() {
     owner = ''; try { localStorage.removeItem('pc_owner_token'); sessionStorage.removeItem('pc_owner_token'); } catch (e) {}
@@ -346,6 +373,141 @@ details summary::-webkit-details-marker{display:none}
   };
   $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
   $('logout').onclick = function (e) { e.preventDefault(); logout(); };
+
+  // ── Cards on file ─────────────────────────────────────────────────────────
+  var COF = [];
+  function cof(action, extra) {
+    return fetch('/card-on-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ action: action, ownerToken: owner }, extra || {})) })
+      .then(function (r) { return r.json().catch(function () { return { error: 'Server error (' + r.status + ')' }; }); })
+      .catch(function () { return { error: 'No connection. Check the phone has internet.' }; });
+  }
+  function cofButtons() {
+    var any = !!owner && COF.length > 0;
+    show($('oFile'), any && !!window._orderOk);
+    show($('wFile'), any);
+  }
+  function cardText(x) { return x.brand + ' •••• ' + x.last4; }
+  function loadCof() {
+    cof('list').then(function (r) {
+      if (r.error) { if (r.needLogin) return; return err($('cErr'), r.error); }
+      COF = r.customers || [];
+      var list = $('cofList'); list.innerHTML = '';
+      if (!COF.length) list.appendChild(el('div', 'note', 'No cards on file yet.'));
+      COF.forEach(function (x) {
+        var row = el('div', 'row'), left = el('div');
+        left.appendChild(el('div', '', x.name + ' · ' + cardText(x)));
+        left.appendChild(el('div', 'd', ['expires ' + x.exp, x.phone, x.via === 'reader' ? 'saved on the reader' : 'added by the customer',
+          new Date(x.savedAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' })].filter(Boolean).join(' · ')));
+        row.appendChild(left);
+        var b = el('button', '', 'Remove');
+        b.onclick = function () {
+          openOv([el('div', 'msg', 'Take ' + x.name + '\'s card off file?'), el('div', 'det', cardText(x) + '. They would have to add it again to use it.'),
+            btn('Yes, remove it', 'red', function () {
+              openOv([el('div', 'spin'), el('div', 'msg', 'Removing…')]);
+              cof('remove', { customer: x.id }).then(function (d) { if (d.error) return failOv(d.error); closeOv(); loadCof(); });
+            }), btn('Keep it', 'ghost', closeOv)]);
+        };
+        row.appendChild(b); list.appendChild(row);
+      });
+      var open = $('cofOpen'); open.innerHTML = '';
+      (r.open || []).forEach(function (x) {
+        open.appendChild(el('div', 'note', 'Waiting on ' + x.name + ': link sent ' + new Date(x.at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) + (x.agreed ? ', agreed but no card yet' : ', not opened yet') + '.'));
+      });
+      cofButtons();
+    });
+  }
+  function cofPerson() { return { name: $('cName').value.trim(), phone: $('cPhone').value.trim(), email: $('cEmail').value.trim() }; }
+  function cofClear() { ['cName', 'cPhone', 'cEmail'].forEach(function (id) { $(id).value = ''; }); $('cAgreed').checked = false; $('cTap').disabled = true; }
+  $('cAgreed').onchange = function () { $('cTap').disabled = !$('cAgreed').checked; };
+  $('cLink').onclick = function () {
+    err($('cErr'), '');
+    var p = cofPerson();
+    openOv([el('div', 'spin'), el('div', 'msg', 'Making the link…')]);
+    cof('invite', p).then(function (r) {
+      if (r.error) { closeOv(); if (r.needLogin) logout(); return err($('cErr'), r.error); }
+      var box = el('div', 'det', r.url); box.style.wordBreak = 'break-all'; box.style.margin = '8px 0';
+      var nodes = [el('div', 'msg', 'Link for ' + p.name), box];
+      if (p.phone) nodes.push(btn('Text it to ' + p.phone, '', function () {
+        openOv([el('div', 'spin'), el('div', 'msg', 'Texting…')]);
+        fetch('/send-sms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: p.phone, message: r.sms, ownerToken: owner }) })
+          .then(function (x) { return x.json(); }).catch(function () { return { ok: false, error: 'No connection.' }; })
+          .then(function (d) {
+            if (!d.ok) return openOv([el('div', 'big', '✗'), el('div', 'msg', 'The text did not send'), el('div', 'det', (d.error || '') + ' Copy the link and send it yourself:'), box, btn('Close', 'ghost', function () { closeOv(); loadCof(); })], 'bad');
+            openOv([el('div', 'big', '✓'), el('div', 'msg', 'Texted'), el('div', 'det', 'Their card shows up here once they add it.'), btn('Done', '', function () { closeOv(); cofClear(); loadCof(); })], 'ok');
+          });
+      }));
+      nodes.push(btn('Copy the link', p.phone ? 'ghost' : '', function () {
+        var done = function () { this.textContent = 'Copied'; }.bind(this);
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(r.url).then(done, function () {}); 
+      }));
+      nodes.push(btn('Close', 'ghost', function () { closeOv(); cofClear(); loadCof(); }));
+      openOv(nodes);
+    });
+  };
+  $('cTap').onclick = function () {
+    err($('cErr'), '');
+    var p = cofPerson();
+    stopPoll();
+    openOv([el('div', 'spin'), el('div', 'msg', 'Sending to reader…')]);
+    cof('tap', Object.assign({ agreed: $('cAgreed').checked === true }, p)).then(function (r) {
+      if (r.error) { closeOv(); if (r.needLogin) logout(); return err($('cErr'), r.error); }
+      var started = Date.now();
+      var cancelBtn = btn('Cancel', 'red', function () { stopPoll(); cof('tap_cancel', { si: r.si }).then(closeOv); });
+      openOv([el('div', 'spin'), el('div', 'msg', 'On the reader — customer taps or inserts a credit card'),
+        el('div', 'det', 'Nothing is charged. Debit cards cannot be kept on file.'), cancelBtn, simButtons()]);
+      (function tick() {
+        cof('tap_status', { si: r.si }).then(function (s) {
+          if (s.state === 'succeeded') { stopPoll(); return openOv([el('div', 'big', '✓'), el('div', 'msg', 'Card on file'), el('div', 'det', s.name + ' · ' + s.brand + ' •••• ' + s.last4),
+            btn('Done', '', function () { closeOv(); cofClear(); loadCof(); })], 'ok'); }
+          if (s.state === 'failed' || s.error) { cof('tap_cancel', { si: r.si }); return failOv(s.message || s.error || 'The card could not be saved.'); }
+          if (s.state === 'canceled') return failOv('Cancelled on the reader.');
+          if (Date.now() - started > 180000) { cof('tap_cancel', { si: r.si }); return failOv('Timed out waiting for the card.'); }
+          poll = setTimeout(tick, 1500);
+        });
+      })();
+    });
+  };
+  // Charge a saved card: pick the customer → confirm the amount → charge. `extra` is what
+  // `charge` would get (order link, or walk-in description and price).
+  function chargeFile(amount, extra, who, onDone) {
+    stopPoll();
+    var rid = newRid();
+    function confirmOv(x) {
+      openOv([el('div', 'amt', money(amount)), el('div', 'msg', 'Charge ' + x.name + '\'s ' + cardText(x) + '?'),
+        el('div', 'det', 'Only for an order they asked for, after you told them the total. The receipt is emailed to them.'),
+        btn('Yes — charge ' + money(amount), '', function () {
+          openOv([el('div', 'spin'), el('div', 'msg', 'Charging the card…')]);
+          api('cof_charge', Object.assign({}, extra, { customer: x.id, rid: rid })).then(function (r) {
+            if (r.error) { if (r.needLogin) logout(); return failOv(r.error); }
+            okOv(r.amount, r, onDone);
+          });
+        }),
+        btn('Back', 'ghost', pickOv)]);
+    }
+    function pickOv() {
+      var nodes = [el('div', 'amt', money(amount)), el('div', 'msg', 'Whose card?')];
+      var nm = String((who && who.name) || '').toLowerCase(), em = String((who && who.email) || '').toLowerCase();
+      var sorted = COF.slice().sort(function (a, b) {
+        var ma = (em && a.email.toLowerCase() === em) || (nm && a.name.toLowerCase() === nm) ? 0 : 1;
+        var mb = (em && b.email.toLowerCase() === em) || (nm && b.name.toLowerCase() === nm) ? 0 : 1;
+        return ma - mb;
+      });
+      sorted.forEach(function (x, i) { nodes.push(btn(x.name + ' · ' + cardText(x), i === 0 ? '' : 'ghost', function () { confirmOv(x); })); });
+      nodes.push(btn('Cancel', 'ghost', closeOv));
+      openOv(nodes);
+    }
+    pickOv();
+  }
+  $('oFile').onclick = function () {
+    err($('oErr'), '');
+    chargeFile(window._orderDue, { email: $('oEmail').value.trim() }, window._orderWho, loadOrder);
+  };
+  $('wFile').onclick = function () {
+    err($('wErr'), '');
+    var pre = round2($('wPre').value);
+    chargeFile(round2(pre + round2(pre * 0.13)), { o: '', t: '', desc: $('wDesc').value.trim(), preTax: pre, name: $('wName').value.trim(), email: $('wEmail').value.trim() },
+      { name: $('wName').value.trim(), email: $('wEmail').value.trim() }, walkReset);
+  };
 
   // ── Refunds ───────────────────────────────────────────────────────────────
   function loadRecent() {
