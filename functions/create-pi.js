@@ -46,7 +46,7 @@ export async function onRequest(context) {
   }
 
   try {
-    const { amountCents, orderNumber, customerEmail, description, order } = await request.json();
+    const { amountCents, orderNumber, customerEmail, description, order, cardOnly } = await request.json();
 
     if (!amountCents || amountCents < 50) {
       return new Response(JSON.stringify({ error: 'Invalid amount' }), { status: 400, headers: CORS });
@@ -60,11 +60,17 @@ export async function onRequest(context) {
     const body = new URLSearchParams({
       amount:   String(amountCents),
       currency: 'cad',
-      'automatic_payment_methods[enabled]': 'true',
-      // Redirect-based methods (Affirm) require redirects to be allowed.
-      'automatic_payment_methods[allow_redirects]': 'always',
       description: description || `PC Tires order ${orderNumber}`,
     });
+    if (cardOnly) {
+      // Owner typing a customer's card over the phone: the page shows a card box
+      // only, so the PaymentIntent must be card only too (must match the Element).
+      body.set('payment_method_types[]', 'card');
+    } else {
+      body.set('automatic_payment_methods[enabled]', 'true');
+      // Redirect-based methods (Affirm) require redirects to be allowed.
+      body.set('automatic_payment_methods[allow_redirects]', 'always');
+    }
 
     // Tag the PI so the webhook can identify our orders and skip everything else.
     body.set('metadata[source]', 'pctires-web');
@@ -95,7 +101,7 @@ export async function onRequest(context) {
     };
     // Idempotency: same orderNumber within 24h returns the EXISTING PI, never a
     // second one — the backstop against double-charging on retries/double-posts.
-    if (orderNumber) stripeHeaders['Idempotency-Key'] = `pi-${orderNumber}`;
+    if (orderNumber) stripeHeaders['Idempotency-Key'] = `pi-${orderNumber}${cardOnly ? '-card' : ''}`;
 
     const res = await fetch('https://api.stripe.com/v1/payment_intents', {
       method: 'POST',

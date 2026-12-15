@@ -5796,9 +5796,27 @@ function updateStripeAmount() {
 // Deferred Payment Element: mounts WITHOUT a client secret, so the PaymentIntent
 // is still created at "Pay" time with the final amount (keeps the deposit/full
 // logic simple). One element renders Card + Apple/Google Pay + Affirm together.
+// Owner taking a card over the phone (signed in as owner, or PHONE ORDER on):
+// a plain card box only. The full Payment Element offers Link, Apple Pay and
+// Google Pay, and on the owner's own phone / browser Stripe recognises HIM and
+// pushes his own saved card or Apple Pay instead of letting him type the
+// customer's card (Caleb, Dec 14: "$50 deposit… it kept trying to make me put
+// in my CC"). Affirm needs the customer present, so it goes too.
+function ownerCardOnly() {
+  try { return !!(staffPhoneOrder || ((typeof isOwner === 'function') && isOwner())); } catch (e) { return false; }
+}
+var _peCardOnly = null;
 function initStripeElements() {
   const pk = TDG.STRIPE_PK;
-  if (!pk || paymentElement) return;
+  if (!pk) return;
+  // Owner status can change after the form was built: rebuild it to match.
+  if (paymentElement && _peCardOnly !== ownerCardOnly()) {
+    try { paymentElement.destroy(); } catch (e) {}
+    paymentElement = null; stripeElems = null;
+  }
+  if (paymentElement) return;
+  const cardOnly = ownerCardOnly();
+  _peCardOnly = cardOnly;
   try {
     stripeInstance = getStripeInstance();
     if (!stripeInstance) return;
@@ -5810,18 +5828,26 @@ function initStripeElements() {
         fontFamily: 'Barlow, sans-serif', borderRadius: '2px',
       }
     };
-    stripeElems = stripeInstance.elements({
+    const elemOpts = {
       mode: 'payment',
       currency: 'cad',
       amount: currentChargeCents(),
       appearance,
-    });
+    };
+    if (cardOnly) elemOpts.paymentMethodTypes = ['card'];
+    stripeElems = stripeInstance.elements(elemOpts);
     // Prefill billing details from the Contact step (Affirm needs name/email/phone).
     // Let the Payment Element collect anything else a given method requires.
     const _cName  = (((document.getElementById('fName') || {}).value || '') + ' ' + ((document.getElementById('lName') || {}).value || '')).trim();
     const _cEmail = (document.getElementById('email') || {}).value || '';
     const _cPhone = (document.getElementById('phone') || {}).value || '';
-    paymentElement = stripeElems.create('payment', {
+    paymentElement = stripeElems.create('payment', cardOnly ? {
+      // Customer's card typed by the owner: no wallets, no Link, no prefilled
+      // customer email (that is what makes Stripe offer a Link login).
+      layout: 'tabs',
+      wallets: { applePay: 'never', googlePay: 'never' },
+      defaultValues: { billingDetails: { name: _cName } },
+    } : {
       layout: 'tabs',
       defaultValues: { billingDetails: { name: _cName, email: _cEmail, phone: _cPhone } },
     });
@@ -6283,6 +6309,7 @@ async function processPayment() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         amountCents,
+        cardOnly: _peCardOnly === true,
         orderNumber: orderId + (window._payMode === 'deposit' && depositEligible() ? '-DEP' : ''),
         customerEmail: email,
         order: orderPayload,
