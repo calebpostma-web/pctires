@@ -160,9 +160,11 @@ export function orderLines(snap) {
     const desc = tires.map((t) => `${t.qty} × ${t.brand} ${t.name}${t.size ? ' (' + t.size + ')' : ''}`).join(', ');
     lines.push({ label: 'Tires' + (desc ? ' — ' + desc : ''), amount: snap.subtotal });
   }
-  lines.push({ label: 'Installation', amount: snap.installTotal });
+  if (snap.installRemoved > 0 && !(snap.installTotal > 0)) lines.push({ label: 'Installation — not done (removed at the counter)', amount: 0 });
+  else lines.push({ label: 'Installation', amount: snap.installTotal });
   if (snap.addonTotal > 0) lines.push({ label: 'Add-ons' + (snap.addons ? ' — ' + snap.addons : ''), amount: snap.addonTotal });
   if (snap.discount > 0) lines.push({ label: 'Discount' + (snap.discountCode ? ' (' + snap.discountCode + ')' : ''), amount: -snap.discount });
+  if (snap.priceAdjust) lines.push({ label: 'Price changed at the counter' + (snap.priceReason ? ' — ' + snap.priceReason : ''), amount: snap.priceAdjust });
   return lines;
 }
 

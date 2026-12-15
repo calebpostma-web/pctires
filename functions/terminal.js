@@ -39,7 +39,7 @@ import { verifyOwnerToken } from './owner-token.js';
 import {
   verifyOrderLink, buildReceiptEmail, methodLabel, isInterac, orderLines, r2, money,
 } from './reader-core.js';
-import { issueInvoice, findInvoice, recordPayment, setInvoiceEmail } from './invoice-core.js';
+import { issueInvoice, findInvoice, recordPayment, setInvoiceEmail, updateInvoiceAmounts } from './invoice-core.js';
 
 const SHOP_EMAIL = 'postmacontracting@gmail.com';
 const FROM_EMAIL = 'PC Tires <orders@pctires.ca>';
@@ -425,6 +425,8 @@ async function actOrder(env, c, auth) {
       pays: st.pays.map((p) => ({ label: p.label, amount: p.amount, at: p.at })),
       due: st.due,
       debitOnly: !!s.debitOnly,
+      installTotal: s.installTotal || 0,
+      changes: s.changes || [],
     },
   });
 }
@@ -470,8 +472,17 @@ async function actCharge(env, c, auth, body) {
     const emailErr = await applyReceiptEmail(env, c, st, body.email);
     if (emailErr) return json({ error: emailErr }, 400);
     const s = st.snap;
+    // Owner can send PART of the balance (customer pays some by card, rest cash).
+    let charge = st.due;
+    if (body.amount !== undefined && body.amount !== null && body.amount !== '') {
+      if (!auth.owner) return json({ error: 'Log in below (owner password) to take part of the balance.', needLogin: true }, 401);
+      const part = r2(body.amount);
+      if (!(part >= 1)) return json({ error: 'Enter at least $1.00 for the card.' }, 400);
+      if (part > st.due + 0.001) return json({ error: 'That is more than the ' + money(st.due) + ' still owing on this order.' }, 400);
+      charge = part;
+    }
     const out = await startOnReader(env, c, {
-      amount: Math.round(st.due * 100),
+      amount: Math.round(charge * 100),
       currency: 'cad',
       payment_method_types: s.debitOnly ? ['interac_present'] : ['card_present', 'interac_present'],
       capture_method: 'automatic',
@@ -656,6 +667,62 @@ async function actRefundStatus(env, c, auth, body) {
   return json({ state: 'idle' });
 }
 
+// ─── Change an order at the counter (owner) ──────────────────────────────────
+// "No install, his buddy is putting them on" / a price agreed at the counter.
+// The order keeps its invoice number; the amounts change on the reader, on the
+// website's invoice record (the books read that) and on every later receipt.
+// It never drops below what has already been paid (that would need a refund).
+async function actChangeOrder(env, c, auth, body) {
+  if (!auth.owner) return json({ error: 'Log in below (owner password) to change an order.', needLogin: true }, 401);
+  if (!auth.order) return json({ error: 'Open the order from its email link first.' }, 400);
+  await reconcilePending(env, c, auth.order);
+  const st = await loadOrder(env, c, auth.order);
+  if (!st) return json({ error: 'Order not found.' }, 404);
+  const s = st.snap;
+  const change = clean(body.change, 20);
+  const reason = clean(body.reason, 120);
+  const basePre = r2((s.subtotal || 0) + (s.installTotal || 0) + (s.addonTotal || 0) - (s.discount || 0));
+  const oldPre = r2(basePre + (s.priceAdjust || 0));
+  const rate = oldPre > 0 && s.tax > 0 ? s.tax / oldPre : 0.13;
+  let what = '';
+  if (change === 'no_install') {
+    if (!(s.installTotal > 0)) return json({ error: 'There is no installation on this order.' }, 400);
+    s.installRemoved = s.installTotal;
+    s.installTotal = 0;
+    what = 'install removed (' + money(s.installRemoved) + ')';
+  } else if (change === 'price') {
+    const pre = r2(body.preTax);
+    if (!(pre >= 1)) return json({ error: 'Enter the new price before tax.' }, 400);
+    if (!reason) return json({ error: 'Add a short reason (it goes on the record).' }, 400);
+    s.priceAdjust = r2(pre - basePre);
+    s.priceReason = reason;
+    what = 'price before tax ' + money(oldPre) + ' → ' + money(pre);
+  } else {
+    return json({ error: 'Choose what to change.' }, 400);
+  }
+  // basePre was worked out before the install was taken off.
+  const preNow = change === 'no_install' ? r2(oldPre - s.installRemoved) : r2(basePre + s.priceAdjust);
+  const tax = r2(preNow * rate);
+  const total = r2(preNow + tax);
+  const paidSoFar = r2((s.priorPaid || 0) + st.paidHere);
+  if (total + 0.005 < paidSoFar) {
+    return json({ error: 'Already paid ' + money(paidSoFar) + ', more than the new total ' + money(total) + '. Not changed: the difference would have to be refunded first.' }, 409);
+  }
+  const oldTotal = s.total;
+  s.tax = tax; s.total = total; s.due = r2(total - (s.priorPaid || 0));
+  s.changes = (s.changes || []).concat([{ at: new Date().toISOString(), what, reason, oldTotal, newTotal: total }]);
+  await kvPut(env, 'rd:order:' + s.orderNumber, JSON.stringify(s), 365 * 24 * 3600);
+  if (c.live) {
+    const inv = await ensureOrderInvoice(env, c, await loadOrder(env, c, s.orderNumber));
+    if (inv) await updateInvoiceAmounts(env, 'order:' + s.orderNumber, {
+      preTax: preNow, tax, total,
+      note: 'Changed at the counter ' + new Date().toISOString().slice(0, 10) + ': ' + what + (reason ? ' — ' + reason : '') + '; total ' + money(oldTotal) + ' → ' + money(total),
+    });
+  }
+  const after = await loadOrder(env, c, s.orderNumber);
+  return json({ state: 'changed', what, oldTotal, total, due: after.due });
+}
+
 // ─── Link a walk-in card payment to an order (owner) ──────────────────────────
 // A card payment that was charged on the reader as a walk-in, but is really part
 // of an order (Tikesha Brown, Dec 7: $211.69 Visa as walk-in #5056 for order
@@ -768,6 +835,7 @@ export async function onRequestPost(context) {
       case 'refund_status': return await actRefundStatus(env, c, auth, body);
       case 'paid_other': return await actPaidOther(env, c, auth, body);
       case 'link_payment': return await actLinkPayment(env, c, auth, body);
+      case 'change_order': return await actChangeOrder(env, c, auth, body);
       default: return json({ error: 'Unknown action.' }, 400);
     }
   } catch (e) {
