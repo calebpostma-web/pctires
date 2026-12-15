@@ -5845,7 +5845,7 @@ function initStripeElements() {
       // Customer's card typed by the owner: no wallets, no Link, no prefilled
       // customer email (that is what makes Stripe offer a Link login).
       layout: 'tabs',
-      wallets: { applePay: 'never', googlePay: 'never' },
+      wallets: { applePay: 'never', googlePay: 'never', link: 'never' },
       defaultValues: { billingDetails: { name: _cName } },
     } : {
       layout: 'tabs',
