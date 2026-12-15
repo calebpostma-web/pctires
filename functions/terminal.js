@@ -656,6 +656,35 @@ async function actRefundStatus(env, c, auth, body) {
   return json({ state: 'idle' });
 }
 
+// ─── Link a walk-in card payment to an order (owner) ──────────────────────────
+// A card payment that was charged on the reader as a walk-in, but is really part
+// of an order (Tikesha Brown, Dec 7: $211.69 Visa as walk-in #5056 for order
+// PCT-QKX7WV), is added to the order's running balance so the order closes.
+// Nothing is charged, no receipt is sent, and the website's invoice records are
+// left as they are (the books already fold the walk-in into the order).
+async function actLinkPayment(env, c, auth, body) {
+  if (!auth.owner) return json({ error: 'Log in first.', needLogin: true }, 401);
+  const order = clean(body.order, 40);
+  const piId = clean(body.pi, 80);
+  if (!/^PCT-[A-Z0-9]{4,12}$/.test(order)) return json({ error: 'Order number looks wrong.' }, 400);
+  if (!/^pi_[A-Za-z0-9]+$/.test(piId)) return json({ error: 'Payment id looks wrong.' }, 400);
+  const before = await loadOrder(env, c, order);
+  if (!before) return json({ error: 'Order not found.' }, 404);
+  if (before.pays.find((p) => p.id === piId)) return json({ state: 'already', due: before.due });
+  const pi = await stripe(c, 'GET', 'payment_intents/' + piId, { expand: ['latest_charge'] });
+  if (!piAllowed(pi, auth)) return json({ error: 'Not a reader payment.' }, 403);
+  if (pi.status !== 'succeeded') return json({ error: 'That payment did not go through.' }, 400);
+  const ch = pi.latest_charge || {};
+  const amount = r2(((pi.amount_received || 0) - (ch.amount_refunded || 0)) / 100);
+  if (!(amount > 0)) return json({ error: 'Nothing left on that payment.' }, 400);
+  await upsertPay(env, c, order, {
+    id: pi.id, amount, label: methodLabel(ch) + ' (charged as a walk-in)',
+    at: new Date((pi.created || 0) * 1000).toISOString(),
+  });
+  const st = await loadOrder(env, c, order);
+  return json({ state: 'linked', amount, due: st.due, paid: st.paidHere });
+}
+
 // ─── Paid another way (e-transfer / cash) ─────────────────────────────────────
 // No reader involved. Owner login required (it marks money as received).
 // `rid` is a one-time id from the page, so a double tap records it once.
@@ -738,6 +767,7 @@ export async function onRequestPost(context) {
       case 'refund': return await actRefund(env, c, auth, body);
       case 'refund_status': return await actRefundStatus(env, c, auth, body);
       case 'paid_other': return await actPaidOther(env, c, auth, body);
+      case 'link_payment': return await actLinkPayment(env, c, auth, body);
       default: return json({ error: 'Unknown action.' }, 400);
     }
   } catch (e) {
