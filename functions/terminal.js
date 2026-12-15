@@ -681,7 +681,8 @@ async function actChangeOrder(env, c, auth, body) {
   const s = st.snap;
   const change = clean(body.change, 20);
   const reason = clean(body.reason, 120);
-  const basePre = r2((s.subtotal || 0) + (s.installTotal || 0) + (s.addonTotal || 0) - (s.discount || 0));
+  const extras = (s.extraLines || []).reduce((t, x) => t + Number(x.amount || 0), 0);
+  const basePre = r2((s.subtotal || 0) + (s.installTotal || 0) + (s.addonTotal || 0) - (s.discount || 0) + extras);
   const oldPre = r2(basePre + (s.priceAdjust || 0));
   const rate = oldPre > 0 && s.tax > 0 ? s.tax / oldPre : 0.13;
   let what = '';
@@ -697,16 +698,28 @@ async function actChangeOrder(env, c, auth, body) {
     s.priceAdjust = r2(pre - basePre);
     s.priceReason = reason;
     what = 'price before tax ' + money(oldPre) + ' → ' + money(pre);
+  } else if (change === 'charge' || change === 'discount') {
+    // Added at the counter: a TPMS sensor, valve stems... (charge) or money off,
+    // e.g. a lug nut broken on the job (discount). Each is its own invoice line.
+    const amt = r2(body.amount);
+    const desc = clean(body.desc, 80);
+    if (!desc) return json({ error: change === 'charge' ? 'Say what was added (e.g. TPMS sensor).' : 'Say why (e.g. broke a lug nut).' }, 400);
+    if (!(amt >= 0.01) || amt > 5000) return json({ error: 'Enter the amount before tax.' }, 400);
+    const signed = change === 'charge' ? amt : -amt;
+    s.extraLines = (s.extraLines || []).concat([{ label: (change === 'discount' ? 'Price adjusted down — ' : 'Added — ') + desc, amount: signed, at: new Date().toISOString() }]);
+    what = 'price ' + (change === 'charge' ? 'up ' : 'down ') + money(Math.abs(signed)) + ' before tax: ' + desc;
   } else {
     return json({ error: 'Choose what to change.' }, 400);
   }
   // basePre was worked out before the install was taken off.
-  const preNow = change === 'no_install' ? r2(oldPre - s.installRemoved) : r2(basePre + s.priceAdjust);
+  const preNow = change === 'no_install' ? r2(oldPre - s.installRemoved)
+    : change === 'price' ? r2(basePre + s.priceAdjust)
+    : r2(oldPre + s.extraLines[s.extraLines.length - 1].amount);
   const tax = r2(preNow * rate);
   const total = r2(preNow + tax);
   const paidSoFar = r2((s.priorPaid || 0) + st.paidHere);
   if (total + 0.005 < paidSoFar) {
-    return json({ error: 'Already paid ' + money(paidSoFar) + ', more than the new total ' + money(total) + '. Not changed: the difference would have to be refunded first.' }, 409);
+    return json({ error: 'Already paid ' + money(paidSoFar) + ', more than the new total ' + money(total) + '. Not changed.' }, 409);
   }
   const oldTotal = s.total;
   s.tax = tax; s.total = total; s.due = r2(total - (s.priorPaid || 0));

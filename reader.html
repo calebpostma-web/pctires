@@ -83,8 +83,8 @@ details summary::-webkit-details-marker{display:none}
     <div id="oOwnerBox" class="hide" style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--border)">
       <div class="sub" style="margin-bottom:2px">Owner: split the payment or change the order</div>
       <button class="btn ghost" id="oPart">Card for part of it (rest cash / e-transfer)</button>
+      <button class="btn ghost" id="oAdjust">Adjust the price (up or down)</button>
       <button class="btn ghost" id="oNoInstall">No install: tires only</button>
-      <button class="btn ghost" id="oPrice">Change the price</button>
     </div>
     <div class="err hide" id="oErr"></div>
   </div>
@@ -309,20 +309,29 @@ details summary::-webkit-details-marker{display:none}
       btn('Yes, tires only', '', function () { changeOrder({ change: 'no_install' }, 'Changing the order…'); }),
       btn('Cancel', 'ghost', closeOv)]);
   };
-  $('oPrice').onclick = function () {
+  // One screen: price up (TPMS sensor, stems…) or down (discount, 2 tires not 4, broke a lug…).
+  // The note goes on the invoice line and on the sales journal.
+  $('oAdjust').onclick = function () {
     err($('oErr'), '');
+    var dir = 'down';
     (function ask(problem, val, why) {
-      var inp = amountInput('newPre', val != null ? val : window._orderPreTax, 'New price before tax');
-      var rs = el('input'); rs.id = 'priceWhy'; rs.maxLength = 120; rs.placeholder = 'Reason, e.g. price match, goodwill'; rs.value = why || '';
-      rs.setAttribute('aria-label', 'Reason for the price change');
-      openOv([el('div', 'msg', 'New price before tax'),
-        el('div', 'det', 'Now ' + money(window._orderPreTax) + ' before tax. Tax is added on top. The invoice keeps its number and shows the change.'),
-        inp, rs, problem ? problemLine(problem) : null,
-        btn('Change the price', '', function () {
+      var up = btn('▲ Up', dir === 'up' ? '' : 'ghost', function () { dir = 'up'; ask(null, inp.value, rs.value); });
+      var dn = btn('▼ Down', dir === 'down' ? '' : 'ghost', function () { dir = 'down'; ask(null, inp.value, rs.value); });
+      var row = el('div'); row.style.display = 'grid'; row.style.gridTemplateColumns = '1fr 1fr'; row.style.gap = '8px';
+      row.appendChild(up); row.appendChild(dn);
+      var inp = amountInput('adjAmt', val != null ? val : 0, 'Amount before tax');
+      var rs = el('input'); rs.id = 'adjNote'; rs.maxLength = 80; rs.value = why || '';
+      rs.placeholder = dir === 'up' ? 'Note, e.g. TPMS sensor' : 'Note, e.g. only 2 tires, broke a lug';
+      rs.setAttribute('aria-label', 'Note for the price change');
+      rs.style.marginTop = '10px';
+      openOv([el('div', 'msg', 'Adjust the price'), row, rs,
+        el('div', 'det', 'Amount ' + (dir === 'up' ? 'to add' : 'to take off') + ', before tax. HST follows it.'),
+        inp, problem ? problemLine(problem) : null,
+        btn(dir === 'up' ? 'Add it' : 'Take it off', '', function () {
           var v = round2(inp.value), w = rs.value.trim();
-          if (!(v >= 1)) return ask('Enter the new price before tax.', inp.value, w);
-          if (!w) return ask('Add a short reason (it goes on the record).', inp.value, w);
-          changeOrder({ change: 'price', preTax: v, reason: w }, 'Changing the price…');
+          if (!w) return ask('Add a short note (it goes on the record).', inp.value, w);
+          if (!(v >= 0.01)) return ask('Enter the amount before tax.', inp.value, w);
+          changeOrder({ change: dir === 'up' ? 'charge' : 'discount', amount: v, desc: w }, 'Changing the price…');
         }),
         btn('Cancel', 'ghost', closeOv)]);
     })();
