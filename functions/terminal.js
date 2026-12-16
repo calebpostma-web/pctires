@@ -133,14 +133,44 @@ async function upsertPay(env, c, o, entry) {
   return arr;
 }
 
-async function loadOrder(env, c, o) {
+async function loadOrder(env, c, o, opt) {
   const raw = await kvGet(env, 'rd:order:' + o);
   if (!raw) return null;
   let snap;
   try { snap = JSON.parse(raw); } catch (e) { return null; }
   const pays = await getPays(env, c, o);
+  if (c.live && !(opt && opt.noBooks)) await fromBooks(env, snap, pays);
   const paidHere = r2(pays.reduce((s, p) => s + Number(p.amount || 0), 0));
   return { snap, pays, paidHere, due: Math.max(0, r2(snap.due - paidHere)) };
+}
+
+// AI Bookkeeper (aibookkeeper.ca) writes into this D1 too, so the reader and the books agree
+// (Caleb, Dec 16: "anything on one should happen on the other"):
+//  - payments recorded in the books (cash / cheque / e-transfer typed on the phone app) are rows
+//    with id 'books:<n>' on the order's invoice: they count here like a payment taken on the reader;
+//  - a price changed in the books updates the invoice's amounts with a note starting "[books]":
+//    the order takes that total (as a price adjustment, so the counter's own changes still add up),
+//    and the change is saved onto the order the first time it is seen.
+async function fromBooks(env, s, pays) {
+  if (!env.INVOICE_DB || !s || !s.orderNumber) return;
+  try {
+    const inv = await env.INVOICE_DB.prepare('SELECT seq, pre_tax, tax, total, note FROM invoices WHERE ref = ?1').bind('order:' + s.orderNumber).first();
+    if (!inv) return;
+    const rows = (await env.INVOICE_DB.prepare("SELECT id, at, method, amount, note FROM payments WHERE invoice_seq = ?1 AND id LIKE 'books:%'").bind(inv.seq).all()).results || [];
+    for (const r of rows) if (!pays.some((p) => p.id === r.id)) pays.push({ id: r.id, amount: Number(r.amount || 0), label: String(r.method || 'Payment') + ' (recorded in the books)', at: r.at, books: true });
+    const notes = String(inv.note || '').split(' | ');
+    const lastBooks = notes.map((x) => /^\[books\]/.test(x)).lastIndexOf(true);
+    const lastCounter = notes.map((x) => /^Changed at the counter/.test(x)).lastIndexOf(true);
+    if (lastBooks >= 0 && lastBooks > lastCounter && inv.total != null && Math.abs(Number(inv.total) - Number(s.total || 0)) >= 0.01) {
+      const extras = (s.extraLines || []).reduce((t, x) => t + Number(x.amount || 0), 0);
+      const basePre = r2((s.subtotal || 0) + (s.installTotal || 0) + (s.addonTotal || 0) - (s.discount || 0) + extras);
+      const oldTotal = s.total;
+      s.priceAdjust = r2(Number(inv.pre_tax) - basePre); s.priceReason = '';
+      s.tax = r2(Number(inv.tax)); s.total = r2(Number(inv.total)); s.due = r2(s.total - (s.priorPaid || 0));
+      s.changes = (s.changes || []).concat([{ at: new Date().toISOString(), what: 'price changed in the books: ' + notes[lastBooks].replace(/^\[books\]\s*/, ''), reason: '', oldTotal, newTotal: s.total }]);
+      await kvPut(env, 'rd:order:' + s.orderNumber, JSON.stringify(s), 365 * 24 * 3600);
+    }
+  } catch (e) { console.error('fromBooks', s.orderNumber, e); }
 }
 
 // The order's invoice number. Orders placed before invoice numbering existed get
@@ -726,7 +756,7 @@ async function actChangeOrder(env, c, auth, body) {
   s.changes = (s.changes || []).concat([{ at: new Date().toISOString(), what, reason, oldTotal, newTotal: total }]);
   await kvPut(env, 'rd:order:' + s.orderNumber, JSON.stringify(s), 365 * 24 * 3600);
   if (c.live) {
-    const inv = await ensureOrderInvoice(env, c, await loadOrder(env, c, s.orderNumber));
+    const inv = await ensureOrderInvoice(env, c, await loadOrder(env, c, s.orderNumber, { noBooks: true }));
     if (inv) await updateInvoiceAmounts(env, 'order:' + s.orderNumber, {
       preTax: preNow, tax, total,
       note: 'Changed at the counter ' + new Date().toISOString().slice(0, 10) + ': ' + what + (reason ? ' — ' + reason : '') + '; total ' + money(oldTotal) + ' → ' + money(total),

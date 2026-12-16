@@ -165,7 +165,7 @@ export function orderLines(snap) {
   if (snap.addonTotal > 0) lines.push({ label: 'Add-ons' + (snap.addons ? ' — ' + snap.addons : ''), amount: snap.addonTotal });
   if (snap.discount > 0) lines.push({ label: 'Discount' + (snap.discountCode ? ' (' + snap.discountCode + ')' : ''), amount: -snap.discount });
   for (const x of (snap.extraLines || [])) lines.push({ label: x.label, amount: Number(x.amount) || 0 });
-  if (snap.priceAdjust) lines.push({ label: 'Price changed at the counter' + (snap.priceReason ? ' — ' + snap.priceReason : ''), amount: snap.priceAdjust });
+  if (snap.priceAdjust) lines.push({ label: 'Price adjusted' + (snap.priceReason ? ' — ' + snap.priceReason : ''), amount: snap.priceAdjust });
   return lines;
 }
 
