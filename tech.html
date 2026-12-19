@@ -425,6 +425,18 @@
   /* ═══════════════════════════════════════════════════════════════
      NOTES
      ═══════════════════════════════════════════════════════════════ */
+  /* Whose car is this? (phone mode): one tap puts the scanned vehicle on its order for the books */
+  .whose-section { background: var(--card); border: 1px solid var(--border); border-radius: 2px; padding: 14px 18px; margin-bottom: 16px; }
+  .whose-list { display: flex; flex-direction: column; gap: 8px; }
+  .whose-btn { text-align: left; background: var(--raised); color: var(--white); border: 1px solid var(--border); border-radius: 2px;
+    padding: 11px 12px; font-family: 'Barlow', sans-serif; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .whose-btn .w-sub { display: block; font-size: 12px; font-weight: 500; color: var(--light); margin-top: 2px; }
+  .whose-btn.match { border-color: var(--yellow); }
+  .whose-btn.match .w-sub::after { content: '  · same size'; color: var(--yellow); }
+  .whose-btn.plain { font-weight: 600; color: var(--light); }
+  .whose-btn:disabled { opacity: .5; }
+  .whose-done { font-size: 15px; color: var(--white); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .whose-done a { color: var(--light); font-size: 12px; white-space: nowrap; }
   .notes-section {
     background: var(--card); border: 1px solid var(--border);
     border-radius: 2px; padding: 18px; margin-bottom: 16px;
@@ -1010,6 +1022,12 @@
         <div class="empty-icon">🔎</div>
         <div class="empty-text">Scan a VIN to get started</div>
       </div>
+    </section>
+
+    <!-- Whose car is this? (shown after a scan when there are orders to pick from) -->
+    <section class="whose-section" id="whoseSection" hidden>
+      <div class="section-title">Whose car is this?</div>
+      <div id="whoseBody"></div>
     </section>
 
     <!-- Notes (shown when a vehicle is loaded) -->
@@ -2943,6 +2961,7 @@ async function loadSpecsForVehicle(vin, vehicle) {
   await loadNotes(vin);
   pushRecent(vin, vehicle, bestSize);
   logScan(vin, vehicle, bestSize, scan.tireSizeSource);
+  loadWhoseCar(vin, bestSize);
   scannedTireSize = null;   // consumed — don't leak onto the next vehicle
   hideLoading();
   toast('Specs loaded — TV updated', 'success');
@@ -3258,6 +3277,72 @@ function logScan(vin, vehicle, tireSize, sizeSource) {
   }).catch(function() { /* silent — logging is never worth a failed job */ });
 }
 
+// ── WHOSE CAR IS THIS? ──────────────────────────────────────────────────────
+// One tap after a scan puts the vehicle on its order, so the books know what each
+// customer drives without anyone typing it. Orders with no vehicle yet, the size
+// that matches first; "Walk-in" when it is not an order. Fire-and-forget like the
+// scan log: if the list can't load, the section just stays hidden and the job goes on.
+let whoseState = null;   // { vin, orders, picked, all }
+function hideWhoseCar() {
+  whoseState = null;
+  const sec = document.getElementById('whoseSection');
+  if (sec) sec.hidden = true;
+}
+function loadWhoseCar(vin, size) {
+  hideWhoseCar();
+  if (!vin || String(vin).indexOf('MANUAL-') === 0) return;
+  fetch('/tech-sync', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ action: 'scanOrders', vin: vin, size: size || null }),
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    if (!d || !d.ok || !currentScan || currentScan.vin !== vin) return;
+    whoseState = { vin: vin, orders: d.orders || [], picked: d.picked || null, all: false };
+    renderWhoseCar();
+  }).catch(function() { /* silent */ });
+}
+function renderWhoseCar() {
+  const sec = document.getElementById('whoseSection'), body = document.getElementById('whoseBody');
+  if (!sec || !body || !whoseState) return;
+  const st = whoseState, p = st.picked;
+  if (p && (p.seq || p.pick === 'walkin') && !st.changing) {
+    const o = p.seq ? st.orders.find(function(x) { return x.seq === p.seq; }) : null;
+    const label = p.pick === 'walkin' ? 'Walk-in' : (o ? o.name + ' · #' + o.seq : 'Invoice #' + p.seq);
+    body.innerHTML = '<div class="whose-done"><span>✓ ' + escapeHtml(label) + '</span><a href="#" onclick="whoseChange();return false">change</a></div>';
+    sec.hidden = false;
+    return;
+  }
+  const show = st.all ? st.orders : st.orders.slice(0, 5);
+  body.innerHTML = '<div class="whose-list">'
+    + show.map(function(o) {
+        return '<button type="button" class="whose-btn' + (o.match ? ' match' : '') + '" onclick="whosePick(' + o.seq + ', this)">'
+          + escapeHtml(o.name) + ' <span style="font-weight:500;color:var(--light)">#' + o.seq + '</span>'
+          + '<span class="w-sub">' + escapeHtml(o.what || (o.kind === 'walkin' ? 'Counter invoice' : '')) + '</span></button>';
+      }).join('')
+    + (!st.all && st.orders.length > 5 ? '<button type="button" class="whose-btn plain" onclick="whoseMore()">Show ' + (st.orders.length - 5) + ' more…</button>' : '')
+    + '<button type="button" class="whose-btn plain" onclick="whosePick(\'walkin\', this)">Walk-in / not on the list</button>'
+    + '</div>';
+  sec.hidden = false;
+}
+function whoseMore() { if (whoseState) { whoseState.all = true; renderWhoseCar(); } }
+function whoseChange() { if (whoseState) { whoseState.changing = true; renderWhoseCar(); } }
+function whosePick(choice, btn) {
+  if (!whoseState) return;
+  const st = whoseState;
+  if (btn) btn.disabled = true;
+  fetch('/tech-sync', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ action: 'scanPick', vin: st.vin, choice: choice }),
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    if (!d || !d.ok) { if (btn) btn.disabled = false; toast((d && d.error) || 'Could not save that', 'error'); return; }
+    if (whoseState !== st) return;
+    st.picked = { seq: d.seq || null, pick: d.pick || null };
+    st.changing = false;
+    renderWhoseCar();
+  }).catch(function() { if (btn) btn.disabled = false; toast('Could not save that — no connection', 'error'); });
+}
+
 // Tech corrects the size by hand. Overwrites whatever was guessed and marks it
 // 'confirmed', which outranks every other source in the report.
 function confirmTireSize() {
@@ -3312,6 +3397,7 @@ function clearVehicle() {
   document.getElementById('resultArea').innerHTML =
     '<div class="result-card empty" id="emptyResult"><div class="empty-icon">🔎</div><div class="empty-text">Scan a VIN to get started</div></div>';
   document.getElementById('notesSection').hidden = true;
+  hideWhoseCar();
   toast('Bay cleared', 'info');
 }
 
