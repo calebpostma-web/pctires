@@ -18,6 +18,8 @@
  *   refund_status { ownerToken, pi }
  *   paid_other { ownerToken, method: etransfer|cash, rid, (o,t) | (desc, preTax, name, email) }
  *                                  balance / walk-in paid by e-transfer or cash (no reader)
+ *   books_receipt { id: 'books:…' }  email the order's receipt for a payment AI Bookkeeper matched to it
+ *                                  (allowed only when the books wrote a receipt_requests row; once per payment)
  *
  * Invoice numbers (invoice-core.js, D1 INVOICE_DB): live mode only. Walk-ins get
  * the next number when paid; order payments go on the order's invoice. Test mode
@@ -233,7 +235,8 @@ function orderReceipt(st, extra) {
       date: shopDate(s.orderDate || s.savedAt),
     });
   }
-  for (const p of st.pays) payments.push({ label: p.label, amount: p.amount, date: shopDate(p.at) });
+  // "(recorded in the books)" is for the reader page, not for the customer's receipt
+  for (const p of st.pays) payments.push({ label: String(p.label || '').replace(/\s*\(recorded in the books\)$/, ''), amount: p.amount, date: shopDate(p.at) });
   return {
     subject: `Receipt${extra.invoice && extra.invoice !== 'TEST' ? ' — Invoice #' + extra.invoice : ''} — ${s.orderNumber} · PC Tires`,
     title: st.due > 0 ? 'Payment received' : 'Paid invoice',
@@ -797,6 +800,42 @@ async function actLinkPayment(env, c, auth, body) {
 
 // ─── Paid another way (e-transfer / cash) ─────────────────────────────────────
 // No reader involved. Owner login required (it marks money as received).
+// The receipt for a payment the books matched to an order (an e-transfer that reached the bank with nobody at
+// the reader: Darren Hogan #5067, Dec 19). In AI Bookkeeper someone answers "is this the e-transfer for that
+// order?" with "Yes, email the receipt"; the books then write a row in receipt_requests and call this.
+// No sign-in here on purpose: only the books can write to this database, so the row is the permission, the
+// payment must be on the order's invoice, and the receipt goes only to the order's own address (or the one the
+// books saved with the request). Sent once per payment.
+async function actBooksReceipt(env, c, body) {
+  if (!c.live || !env.INVOICE_DB) return json({ error: 'Not available.' }, 400);
+  const id = clean(body.id, 90);
+  if (!/^books:[A-Za-z0-9:_|.-]{1,80}$/.test(id)) return json({ error: 'Invalid request.' }, 400);
+  let req = null, pay = null, inv = null;
+  try {
+    req = await env.INVOICE_DB.prepare('SELECT payment_id, email, sent_at, sent_to FROM receipt_requests WHERE payment_id = ?1').bind(id).first();
+    if (!req) return json({ error: 'No receipt was asked for.' }, 404);
+    if (req.sent_at) return json({ sent: true, to: req.sent_to, already: true });
+    pay = await env.INVOICE_DB.prepare('SELECT invoice_seq, at, amount FROM payments WHERE id = ?1').bind(id).first();
+    if (pay) inv = await env.INVOICE_DB.prepare("SELECT seq, order_number, status FROM invoices WHERE seq = ?1 AND kind = 'order'").bind(pay.invoice_seq).first();
+  } catch (e) { console.error('books_receipt lookup', e); return json({ error: 'No receipt was asked for.' }, 404); }
+  if (!pay) return json({ error: 'That payment is not on the order any more.' }, 409);
+  if (!inv || !inv.order_number || /^void/i.test(inv.status || '')) return json({ error: 'That payment is not on a website order.' }, 409);
+  const st = await loadOrder(env, c, inv.order_number);
+  if (!st) return json({ error: 'Order ' + inv.order_number + ' was not found on the reader.' }, 404);
+  if (!st.pays.some((p) => p.id === id)) return json({ error: 'That payment is not on the order any more.' }, 409);
+  if (req.email) {
+    const emailErr = await applyReceiptEmail(env, c, st, req.email);
+    if (emailErr) return json({ error: emailErr }, 400);
+  }
+  if (!EMAIL_RE.test(String(st.snap.customerEmail || ''))) return json({ error: 'There is no email address on this order.', noEmail: true }, 400);
+  const invoice = await ensureOrderInvoice(env, c, st);
+  const receipt = await sendReceipt(env, c, { id }, orderReceipt(st, { invoice, when: pay.at ? new Date(pay.at) : new Date() }));
+  if (!receipt.sent && !receipt.already) return json({ error: 'The receipt email could not be sent. Try again.' }, 502);
+  const to = receipt.to || st.snap.customerEmail;
+  await env.INVOICE_DB.prepare('UPDATE receipt_requests SET sent_at = ?2, sent_to = ?3 WHERE payment_id = ?1').bind(id, new Date().toISOString(), to).run().catch(() => {});
+  return json({ sent: true, to, invoice, already: !!receipt.already });
+}
+
 // `rid` is a one-time id from the page, so a double tap records it once.
 async function actPaidOther(env, c, auth, body) {
   if (!auth.owner) return json({ error: 'Log in on this device to record an e-transfer or cash payment.', needLogin: true }, 401);
@@ -866,6 +905,7 @@ export async function onRequestPost(context) {
   }
 
   try {
+    if (action === 'books_receipt') return await actBooksReceipt(env, c, body);
     const auth = await authOf(body, env);
     switch (action) {
       case 'order': return await actOrder(env, c, auth);
