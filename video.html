@@ -522,12 +522,46 @@ setupDrop(dropClips, clipInput, async (files) => {
   finishRestore();
 });
 
-function renderClips(){
+// iPhones leave a <video> black until it is played or seeked, so seek it to the frame we want to show.
+function showFrame(v, t){
+  const go = () => { try{ v.currentTime = Math.max(0.01, t || 0); }catch(e){} };
+  if(v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true });
+}
+
+// Rebuilding the list must not move the page under the user's thumb. Remember where one clip sits on the
+// screen (the one just tapped, else the first one in view), rebuild, then scroll by however far it moved.
+function renderClips(focusId){
+  const boxes = Array.from(clipList.children);
+  const boxFor = id => Array.from(clipList.children).find(b => b.dataset.id === String(id));
+  let anchor = focusId != null ? boxFor(focusId) : null;
+  if(!anchor) anchor = boxes.find(b => { const r = b.getBoundingClientRect(); return r.bottom > 60 && r.top < innerHeight; });
+  const anchorId = anchor ? anchor.dataset.id : null, anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
+  const endBefore = clipList.getBoundingClientRect().bottom;
+  clipList.style.minHeight = clipList.offsetHeight + 'px';   // the page must not shrink while the list is empty
+  drawClips();
+  clipList.style.minHeight = '';
+  const now = anchorId != null ? boxFor(anchorId) : null;
+  let move = 0;
+  if(now) move = now.getBoundingClientRect().top - anchorTop;
+  else if(boxes.length && endBefore <= 60) move = clipList.getBoundingClientRect().bottom - endBefore;   // scrolled past the list
+  if(Math.abs(move) >= 1) window.scrollBy(0, move);
+}
+
+function clipInfo(c){
+  const d = clipDur(c);
+  const trimmed = isFinite(c.duration) && (c.trimStart > 0.05 || c.trimEnd < c.duration - 0.05);
+  return `<span>${fmtMB(c.file.size)}</span>` +
+    (isFinite(c.duration) ? `<span class="${trimmed?'trimmed':''}" data-len>${trimmed ? '✂ ' + fmtT(c.trimStart) + '–' + fmtT(c.trimEnd) + ' (' + fmtSec(d) + ')' : fmtSec(c.duration)}</span>` : '') +
+    (c.w ? `<span>${c.w}×${c.h}</span>` : '') +
+    (isFinite(c.duration) ? `<button type="button" class="mini ${c.open?'on':''}" data-trim>${c.open ? 'Close' : 'Trim'}</button>` : '') +
+    (isFinite(c.duration) && c.duration >= 25 ? `<button type="button" class="mini ai ${c.aiOpen?'on':''}" data-ai>✨ Find the good bits</button>` : '');
+}
+
+function drawClips(){
   clipList.innerHTML = '';
-  let totalBytes = 0, totalDur = 0;
   clips.forEach((c, i) => {
-    totalBytes += c.file.size; const d = clipDur(c); if(isFinite(d)) totalDur += d;
-    const box = document.createElement('div'); box.className = 'clip';
+    const d = clipDur(c);
+    const box = document.createElement('div'); box.className = 'clip'; box.dataset.id = c.id;
     let thumb, info;
     if(c.kind === 'image'){
       thumb = c.url ? `<img src="${c.url}" alt="">` : `<div class="thumb-ph">${c.bad ? '⚠︎' : '…'}</div>`;
@@ -543,12 +577,7 @@ function renderClips(){
         clipList.appendChild(box);
         return;
       }
-      const trimmed = isFinite(c.duration) && (c.trimStart > 0.05 || c.trimEnd < c.duration - 0.05);
-      info = `<span>${fmtMB(c.file.size)}</span>` +
-        (isFinite(c.duration) ? `<span class="${trimmed?'trimmed':''}">${trimmed ? '✂ ' + fmtT(c.trimStart) + '–' + fmtT(c.trimEnd) + ' (' + fmtSec(d) + ')' : fmtSec(c.duration)}</span>` : '') +
-        (c.w ? `<span>${c.w}×${c.h}</span>` : '') +
-        (isFinite(c.duration) ? `<button type="button" class="mini ${c.open?'on':''}" data-trim>${c.open ? 'Close' : 'Trim'}</button>` : '') +
-        (isFinite(c.duration) && c.duration >= 25 ? `<button type="button" class="mini ai ${c.aiOpen?'on':''}" data-ai>✨ Find the good bits</button>` : '');
+      info = clipInfo(c);
     }
     box.innerHTML = `
       <div class="clip-row">
@@ -564,7 +593,7 @@ function renderClips(){
       ${c.bad ? '' : `<div class="cliptext"><input type="text" data-ctext placeholder="On-screen text for this clip (optional)" maxlength="60" enterkeyhint="done" value="${escapeHtml(c.text || '')}"></div>`}
       ${c.kind === 'video' && isFinite(c.duration) ? `
       <div class="trim ${c.open?'open':''}">
-        <video src="${c.url}" controls playsinline preload="metadata"></video>
+        <video src="${c.url}" controls playsinline preload="metadata"${c.w ? ` style="aspect-ratio:${c.w}/${c.h}"` : ''}></video>
         <div class="row"><label>Start</label><input type="range" data-ts min="0" max="${c.duration.toFixed(2)}" step="0.1" value="${c.trimStart}"><span class="val" data-tsv>${fmtT(c.trimStart)}</span><button type="button" class="setbtn" data-setstart>Set here</button></div>
         <div class="row"><label>End</label><input type="range" data-te min="0" max="${c.duration.toFixed(2)}" step="0.1" value="${c.trimEnd}"><span class="val" data-tev>${fmtT(c.trimEnd)}</span><button type="button" class="setbtn" data-setend>Set here</button></div>
         <div class="foot"><span data-tlen>Keeps ${fmtSec(d)} of ${fmtSec(c.duration)}</span><button type="button" data-reset>Reset</button></div>
@@ -576,16 +605,22 @@ function renderClips(){
         <div class="msg" data-aimsg>Claude looks at frames from the whole clip and suggests the moments worth keeping. You pick which to add; the long clip is replaced by the pieces.</div>
         <div class="sugs" data-sugs></div>
       </div>` : ''}`;
-    box.querySelector('[data-act=up]').onclick = () => { [clips[i-1],clips[i]]=[clips[i],clips[i-1]]; renderClips(); };
-    box.querySelector('[data-act=down]').onclick = () => { [clips[i+1],clips[i]]=[clips[i],clips[i+1]]; renderClips(); };
+    box.querySelector('[data-act=up]').onclick = () => { [clips[i-1],clips[i]]=[clips[i],clips[i-1]]; renderClips(c.id); };
+    box.querySelector('[data-act=down]').onclick = () => { [clips[i+1],clips[i]]=[clips[i],clips[i+1]]; renderClips(c.id); };
     box.querySelector('[data-act=del]').onclick = () => { if(c.url && !clips.some((o, j) => j !== i && o.url === c.url)) URL.revokeObjectURL(c.url); clips.splice(i,1); renderClips(); };
     const ctext = box.querySelector('[data-ctext]'); if(ctext) ctext.oninput = () => { c.text = ctext.value; saveSession(); };
     const dup = box.querySelector('[data-act=dup]');
-    if(dup) dup.onclick = () => { clips.splice(i+1, 0, { ...c, id: idCounter++, open: true, aiOpen: false, aiSugs: null, aiFrames: null, label: undefined, text: '', trimStart: c.trimEnd < c.duration - 0.5 ? c.trimEnd : c.trimStart, trimEnd: c.duration }); renderClips(); };
-    const secs = box.querySelector('[data-secs]'); if(secs) secs.onchange = () => { c.duration = +secs.value; renderClips(); };
-    const kb = box.querySelector('[data-kb]'); if(kb) kb.onclick = () => { c.kb = !c.kb; renderClips(); };
-    const tb = box.querySelector('[data-trim]'); if(tb) tb.onclick = () => { c.open = !c.open; renderClips(); };
-    const ab = box.querySelector('[data-ai]'); if(ab) ab.onclick = () => { c.aiOpen = !c.aiOpen; renderClips(); };
+    if(dup) dup.onclick = () => { clips.splice(i+1, 0, { ...c, id: idCounter++, open: true, aiOpen: false, aiSugs: null, aiFrames: null, label: undefined, text: '', trimStart: c.trimEnd < c.duration - 0.5 ? c.trimEnd : c.trimStart, trimEnd: c.duration }); renderClips(c.id); };
+    const secs = box.querySelector('[data-secs]'); if(secs) secs.onchange = () => { c.duration = +secs.value; renderClips(c.id); };
+    const kb = box.querySelector('[data-kb]'); if(kb) kb.onclick = () => { c.kb = !c.kb; renderClips(c.id); };
+    const tb = box.querySelector('[data-trim]'); if(tb) tb.onclick = () => {   // open/close in place — no rebuild
+      c.open = !c.open;
+      const t = box.querySelector('.trim'), v = t.querySelector('video');
+      t.classList.toggle('open', c.open); tb.classList.toggle('on', c.open); tb.textContent = c.open ? 'Close' : 'Trim';
+      if(c.open) showFrame(v, c.trimStart); else v.pause();
+    };
+    const tv = box.querySelector('.clip-row video'); if(tv) showFrame(tv, c.trimStart);
+    const ab = box.querySelector('[data-ai]'); if(ab) ab.onclick = () => { c.aiOpen = !c.aiOpen; box.querySelector('[data-aipanel]').classList.toggle('open', c.aiOpen); ab.classList.toggle('on', c.aiOpen); };
     const ai = box.querySelector('[data-aipanel]');
     if(ai){
       ai.querySelector('[data-hint]').oninput = (e) => { c.aiHint = e.target.value; };
@@ -601,18 +636,32 @@ function renderClips(){
         trim.querySelector('[data-tlen]').textContent = `Keeps ${fmtSec(clipDur(c))} of ${fmtSec(c.duration)}`;
         ts.value = c.trimStart; te.value = c.trimEnd;
       };
+      // a trim change only touches this clip's own labels and the totals; the list is not rebuilt
+      const commit = () => {
+        refresh();
+        const tmp = document.createElement('div'); tmp.innerHTML = clipInfo(c);
+        box.querySelector('[data-len]').replaceWith(tmp.querySelector('[data-len]'));
+        showFrame(box.querySelector('.clip-row video'), c.trimStart);
+        refreshTotals();
+      };
+      if(c.open) showFrame(pv, c.trimStart);
       ts.oninput = () => { c.trimStart = Math.min(+ts.value, c.trimEnd - 0.5); pv.currentTime = c.trimStart; refresh(); };
       te.oninput = () => { c.trimEnd = Math.max(+te.value, c.trimStart + 0.5); pv.currentTime = c.trimEnd; refresh(); };
-      ts.onchange = te.onchange = () => renderClips();
-      trim.querySelector('[data-setstart]').onclick = () => { c.trimStart = Math.min(pv.currentTime, c.trimEnd - 0.5); renderClips(); };
-      trim.querySelector('[data-setend]').onclick = () => { c.trimEnd = Math.max(pv.currentTime, c.trimStart + 0.5); renderClips(); };
-      trim.querySelector('[data-reset]').onclick = () => { c.trimStart = 0; c.trimEnd = c.duration; renderClips(); };
+      ts.onchange = te.onchange = commit;
+      trim.querySelector('[data-setstart]').onclick = () => { c.trimStart = Math.max(0, Math.min(pv.currentTime, c.trimEnd - 0.5)); commit(); };
+      trim.querySelector('[data-setend]').onclick = () => { c.trimEnd = Math.max(pv.currentTime, c.trimStart + 0.5); commit(); };
+      trim.querySelector('[data-reset]').onclick = () => { c.trimStart = 0; c.trimEnd = c.duration; showFrame(pv, 0); commit(); };
       pv.ontimeupdate = () => { if(!pv.paused && pv.currentTime >= c.trimEnd){ pv.pause(); pv.currentTime = c.trimStart; } };
       pv.onplay = () => { if(pv.currentTime < c.trimStart || pv.currentTime >= c.trimEnd) pv.currentTime = c.trimStart; };
     }
     clipList.appendChild(box);
   });
+  refreshTotals();
+}
 
+// Length warning, build button and saved session
+function refreshTotals(){
+  const totalDur = clips.reduce((sum, c) => { const d = clipDur(c); return isFinite(d) ? sum + d : sum; }, 0);
   const warn = $('sizeWarn');
   const big4k = clips.some(c => c.kind === 'video' && c.w * c.h > 2500*1500);
   const longest = Math.max(0, ...clips.filter(c => c.kind === 'video').map(clipDur).filter(isFinite));
