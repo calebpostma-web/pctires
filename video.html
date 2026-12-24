@@ -522,10 +522,39 @@ setupDrop(dropClips, clipInput, async (files) => {
   finishRestore();
 });
 
-// iPhones leave a <video> black until it is played or seeked, so seek it to the frame we want to show.
-function showFrame(v, t){
-  const go = () => { try{ v.currentTime = Math.max(0.01, t || 0); }catch(e){} };
-  if(v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go, { once: true });
+// Clip pictures. iPhones only decode a few videos at once, so the clips on the page are never asked to show
+// a frame themselves (doing that for every clip made them all fail to load). Instead one hidden video at a
+// time grabs a still at the trim start, and the page shows that still as a plain image.
+const thumbQ = []; let thumbBusy = false;
+function thumbTime(c){ return Math.max(0, Math.min((c.trimStart || 0) + 0.05, c.duration - 0.05)); }
+function queueThumb(c){
+  if(c.kind !== 'video' || c.bad || !isFinite(c.duration)) return;
+  if(c.thumb && Math.abs(c.thumbT - thumbTime(c)) < 0.05) return;
+  if(!thumbQ.includes(c)) thumbQ.push(c);
+  runThumbs();
+}
+async function runThumbs(){
+  if(thumbBusy) return; thumbBusy = true;
+  try{
+    while(thumbQ.length && !building){
+      const c = thumbQ.shift();
+      if(!clips.includes(c)) continue;
+      const t = thumbTime(c);
+      try{
+        const g = await grabFrames(c, [t], 320);
+        if(!g.w || !g.h) throw new Error('no frame');
+        c.thumb = g.frames[0].toDataURL('image/jpeg', 0.7); c.thumbT = t;
+        paintThumb(c);
+      }catch(e){}
+    }
+  } finally { thumbBusy = false; }
+}
+function paintThumb(c){
+  const box = Array.from(clipList.children).find(b => b.dataset.id === String(c.id)); if(!box) return;
+  const slot = box.querySelector('.clip-row > img, .clip-row > .thumb-ph');
+  if(slot){ const img = document.createElement('img'); img.alt = ''; img.src = c.thumb; slot.replaceWith(img); }
+  const pv = box.querySelector('.trim video');
+  if(pv && !pv.dataset.touched) pv.poster = c.thumb;
 }
 
 // Rebuilding the list must not move the page under the user's thumb. Remember where one clip sits on the
@@ -570,7 +599,7 @@ function drawClips(){
         ? `<span class="bad">${escapeHtml(c.badMsg || "Can't read this photo — try saving it as JPEG")}</span>`
         : `<span>Photo · show for</span><select class="secs" data-secs>${opts}</select><button type="button" class="mini ${c.kb?'on':''}" data-kb>${c.kb ? '✓ Slow zoom' : 'Slow zoom'}</button>`;
     } else {
-      thumb = `<video src="${c.url}" muted playsinline preload="metadata"></video>`;
+      thumb = c.thumb ? `<img src="${c.thumb}" alt="">` : `<div class="thumb-ph">${c.bad ? '⚠︎' : '▶'}</div>`;
       if(c.bad){
         box.innerHTML = `<div class="clip-row">${thumb}<div class="meta"><div class="name">${i+1}. ${escapeHtml(c.file.name)}</div><div class="info"><span class="bad">${escapeHtml(c.badMsg || 'Could not read this file.')}</span></div></div><div class="btns"><button class="iconbtn danger" data-act="del" aria-label="Remove">✕</button></div></div>`;
         box.querySelector('[data-act=del]').onclick = () => { if(c.url) URL.revokeObjectURL(c.url); clips.splice(i,1); renderClips(); };
@@ -593,7 +622,7 @@ function drawClips(){
       ${c.bad ? '' : `<div class="cliptext"><input type="text" data-ctext placeholder="On-screen text for this clip (optional)" maxlength="60" enterkeyhint="done" value="${escapeHtml(c.text || '')}"></div>`}
       ${c.kind === 'video' && isFinite(c.duration) ? `
       <div class="trim ${c.open?'open':''}">
-        <video src="${c.url}" controls playsinline preload="metadata"${c.w ? ` style="aspect-ratio:${c.w}/${c.h}"` : ''}></video>
+        <video src="${c.url}" controls playsinline preload="metadata"${c.thumb ? ` poster="${c.thumb}"` : ''}${c.w ? ` style="aspect-ratio:${c.w}/${c.h}"` : ''}></video>
         <div class="row"><label>Start</label><input type="range" data-ts min="0" max="${c.duration.toFixed(2)}" step="0.1" value="${c.trimStart}"><span class="val" data-tsv>${fmtT(c.trimStart)}</span><button type="button" class="setbtn" data-setstart>Set here</button></div>
         <div class="row"><label>End</label><input type="range" data-te min="0" max="${c.duration.toFixed(2)}" step="0.1" value="${c.trimEnd}"><span class="val" data-tev>${fmtT(c.trimEnd)}</span><button type="button" class="setbtn" data-setend>Set here</button></div>
         <div class="foot"><span data-tlen>Keeps ${fmtSec(d)} of ${fmtSec(c.duration)}</span><button type="button" data-reset>Reset</button></div>
@@ -617,9 +646,9 @@ function drawClips(){
       c.open = !c.open;
       const t = box.querySelector('.trim'), v = t.querySelector('video');
       t.classList.toggle('open', c.open); tb.classList.toggle('on', c.open); tb.textContent = c.open ? 'Close' : 'Trim';
-      if(c.open) showFrame(v, c.trimStart); else v.pause();
+      if(!c.open) v.pause();
     };
-    const tv = box.querySelector('.clip-row video'); if(tv) showFrame(tv, c.trimStart);
+    queueThumb(c);
     const ab = box.querySelector('[data-ai]'); if(ab) ab.onclick = () => { c.aiOpen = !c.aiOpen; box.querySelector('[data-aipanel]').classList.toggle('open', c.aiOpen); ab.classList.toggle('on', c.aiOpen); };
     const ai = box.querySelector('[data-aipanel]');
     if(ai){
@@ -641,18 +670,18 @@ function drawClips(){
         refresh();
         const tmp = document.createElement('div'); tmp.innerHTML = clipInfo(c);
         box.querySelector('[data-len]').replaceWith(tmp.querySelector('[data-len]'));
-        showFrame(box.querySelector('.clip-row video'), c.trimStart);
+        queueThumb(c);
         refreshTotals();
       };
-      if(c.open) showFrame(pv, c.trimStart);
-      ts.oninput = () => { c.trimStart = Math.min(+ts.value, c.trimEnd - 0.5); pv.currentTime = c.trimStart; refresh(); };
-      te.oninput = () => { c.trimEnd = Math.max(+te.value, c.trimStart + 0.5); pv.currentTime = c.trimEnd; refresh(); };
+      const touch = () => { pv.dataset.touched = '1'; if(pv.hasAttribute('poster')) pv.removeAttribute('poster'); };   // the still must never cover a real frame
+      ts.oninput = () => { c.trimStart = Math.min(+ts.value, c.trimEnd - 0.5); touch(); pv.currentTime = c.trimStart; refresh(); };
+      te.oninput = () => { c.trimEnd = Math.max(+te.value, c.trimStart + 0.5); touch(); pv.currentTime = c.trimEnd; refresh(); };
       ts.onchange = te.onchange = commit;
       trim.querySelector('[data-setstart]').onclick = () => { c.trimStart = Math.max(0, Math.min(pv.currentTime, c.trimEnd - 0.5)); commit(); };
       trim.querySelector('[data-setend]').onclick = () => { c.trimEnd = Math.max(pv.currentTime, c.trimStart + 0.5); commit(); };
-      trim.querySelector('[data-reset]').onclick = () => { c.trimStart = 0; c.trimEnd = c.duration; showFrame(pv, 0); commit(); };
+      trim.querySelector('[data-reset]').onclick = () => { c.trimStart = 0; c.trimEnd = c.duration; commit(); };
       pv.ontimeupdate = () => { if(!pv.paused && pv.currentTime >= c.trimEnd){ pv.pause(); pv.currentTime = c.trimStart; } };
-      pv.onplay = () => { if(pv.currentTime < c.trimStart || pv.currentTime >= c.trimEnd) pv.currentTime = c.trimStart; };
+      pv.onplay = () => { touch(); if(pv.currentTime < c.trimStart || pv.currentTime >= c.trimEnd) pv.currentTime = c.trimStart; };
     }
     clipList.appendChild(box);
   });
