@@ -72,16 +72,14 @@ If you cannot find a VIN, respond with: {"vin":null}`;
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-5-5',   // was claude-opus-4-5, which shuts off Jan 22, 2027
-        max_tokens: 1000,
-        thinking: { type: 'between_tools' },   // answer straight away, no thinking first
+        model: 'claude-opus-4-5',
+        max_tokens: 200,
         messages: [{ role: 'user', content }],
       }),
     });
 
     const data = await anthropicRes.json();
-    if (!anthropicRes.ok) throw new Error(data?.error?.message || ('AI error ' + anthropicRes.status));
-    const rawText = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
+    const rawText = (data.content?.[0]?.text || '').trim();
 
     let vin = null;
     let tireSize = null;
