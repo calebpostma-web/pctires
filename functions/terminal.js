@@ -44,6 +44,9 @@ import {
 import { issueInvoice, findInvoice, recordPayment, setInvoiceEmail, updateInvoiceAmounts } from './invoice-core.js';
 
 const SHOP_EMAIL = 'postmacontracting@gmail.com';
+// Live receipts (walk-in, paid another way, order balances) copy both shop inboxes,
+// same as the order emails. Test receipts still go to SHOP_EMAIL only.
+const SHOP_COPY = ['calebpostma@gmail.com', 'postmacontracting@gmail.com'];
 const FROM_EMAIL = 'PC Tires <orders@pctires.ca>';
 const REPLY_TO = 'contact@pctires.ca';
 const HST_RATE = 0.13;
@@ -346,13 +349,13 @@ async function sendReceipt(env, c, pi, r) {
   await kvPut(env, dedupKey, '1', PAY_TTL);
   const customer = (r.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) ? r.email : '';
   // Test receipts only ever go to the shop.
-  const to = (!c.live || !customer) ? SHOP_EMAIL : customer;
+  const to = !c.live ? SHOP_EMAIL : (customer || SHOP_COPY.join(', '));
   const payload = {
-    to: [to],
+    to: !c.live ? [SHOP_EMAIL] : (customer ? [customer] : SHOP_COPY.slice()),
     subject: (c.live ? '' : '[TEST] ') + r.subject,
     html: buildReceiptEmail({ ...r, test: !c.live }),
   };
-  if (to !== SHOP_EMAIL) payload.bcc = [SHOP_EMAIL];
+  if (c.live && customer) payload.bcc = SHOP_COPY.slice();
   try {
     const ok = await sendResend(env, payload);
     if (!ok) await kvDel(env, dedupKey);
