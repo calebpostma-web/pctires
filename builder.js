@@ -6,7 +6,7 @@
  * Loaded by index.html with one deferred <script> tag. It adds nothing to the page
  * unless the owner is signed in. It reuses the page's own code for everything that
  * touches money (tdgFetch, normaliseTire, normaliseWheel, retailPrice,
- * wheelRetailPrice, installPriceEach, wheelLugCount, TDG) and creates quotes through
+ * installPriceEach, wheelLugCount, TDG) and creates quotes through
  * the existing /quote endpoint, so prices and checkout stay in one place.
  * It never touches the live cart.
  */
@@ -137,8 +137,13 @@
       });
       R.sizes = cands.map(function (c) { var k = count[c.text] || { all: 0, stock: 0 }; return Object.assign({}, c, k); }).filter(function (c) { return c.all > 0; });
       if (!S.tireSize || !R.sizes.some(function (c) { return c.text === S.tireSize; })) {
-        // Default to the size TDG stocks the most of: that is the common fitment, not just the closest maths.
-        var best = R.sizes.slice().sort(function (x, y) { return y.stock - x.stock; })[0];
+        // Default: a size already named for this rim (sticker, spare, on it now) if TDG has it.
+        // Otherwise the most-stocked size within 1.5% of the sticker height, since stock depth marks the common fitment.
+        var named = [st, parseSize(S.spare), parseSize(S.onNow)].filter(function (z) { return z && z.d === S.dia; }).map(function (z) { return z.text; });
+        var byStock = function (x, y) { return y.stock - x.stock; };
+        var best = R.sizes.filter(function (c) { return named.indexOf(c.text) >= 0; })[0]
+          || R.sizes.filter(function (c) { return Math.abs(c.p) <= 1.5; }).sort(byStock)[0]
+          || R.sizes.slice().sort(byStock)[0];
         S.tireSize = best ? best.text : '';
       }
     } catch (e) { R.err = 'TDG size check failed: ' + (e.message || e); R.sizes = []; }
@@ -181,10 +186,12 @@
     var fw = num(S.fit.facW), fo = num(S.fit.facOff), ww = num(w.width), wo = num(w.offset);
     if (fw == null || fo == null || ww == null || wo == null) return '';
     var half = (ww - fw) / 2 * 25.4, out = Math.round(half + (fo - wo)), inn = Math.round(half - (fo - wo));
-    var a = out === 0 ? 'outer edge where factory sat' : Math.abs(out) + ' mm ' + (out > 0 ? 'further out' : 'further in');
+    var a = out === 0 ? 'Outer edge sits where the factory wheel did' : 'Sits ' + Math.abs(out) + ' mm ' + (out > 0 ? 'further out' : 'further in');
     var b = inn === 0 ? '' : ', inner edge ' + Math.abs(inn) + ' mm ' + (inn > 0 ? 'closer to the suspension' : 'further from the suspension');
-    return 'Sits ' + a + b;
+    return a + b;
   }
+  // The cart charges wheels through retailPrice (rounded to the cent), so the builder does too.
+  function wPrice(w) { return retailPrice(w); }
   function wheelSpec(w) { var o = num(w.offset); return Math.round(w.diameter) + 'x' + w.width + ' ' + (o == null ? '' : (o >= 0 ? '+' : '') + o); }
 
   // ── Package total, using the site's own rates ───────────────────
@@ -208,7 +215,7 @@
     if (!w && !t) return null;
     return { wheel: w, tire: t, tpms: !!S.tpms, lugs: !!S.lugs, lugCount: lugCount(), dia: S.dia, tireSize: S.tireSize };
   }
-  function snapWheel(w) { return { itemNumber: w.itemNumber, brand: w.brand, name: w.name, partNumber: w.partNumber || '', spec: wheelSpec(w), finish: w.finish || '', retail: wheelRetailPrice(w), cost: w.price, qty: w.qtyAvailable, hub: hubNote(w).t, sits: sitsNote(w) }; }
+  function snapWheel(w) { return { itemNumber: w.itemNumber, brand: w.brand, name: w.name, partNumber: w.partNumber || '', spec: wheelSpec(w), finish: w.finish || '', retail: wPrice(w), cost: w.price, qty: w.qtyAvailable, hub: hubNote(w).t, sits: sitsNote(w) }; }
   function snapTire(t) { return { itemNumber: t.itemNumber, brand: t.brand, name: t.name, size: t.size, li: (t.loadIndex || '') + (t.speed || ''), retail: retailPrice(t), cost: t.price, qty: t.qtyAvailable, installEach: installPriceEach(Object.assign({}, t, { itemType: 'tire' })) }; }
 
   // ── Quote links through the existing /quote endpoint ────────────
@@ -273,13 +280,13 @@
       if (S.finish && (w.finish || 'Other') !== S.finish) return false;
       if (q && (w.brand + ' ' + w.name + ' ' + (w.partNumber || '') + ' ' + (w.finish || '')).toLowerCase().indexOf(q) < 0) return false;
       return true;
-    }).sort(function (a, b) { return wheelRetailPrice(a) - wheelRetailPrice(b); });
+    }).sort(function (a, b) { return wPrice(a) - wPrice(b); });
     var h = '<div class="row">' + chip('Full set in stock', S.stockOnly, 'stock', '') + chip('Any finish', !S.finish, 'finish', '') + fins.map(function (f) { return chip(f + ' (' + fin[f] + ')', S.finish === f, 'finish', f); }).join('') + '</div>';
     h += '<input type="text" data-key="wq" value="' + esc(S.wq || '') + '" placeholder="Search brand, model or part number">';
     h += '<div class="m">' + list.length + ' of ' + R.wheels.length + ' wheels shown, cheapest first</div><div class="list">';
     list.slice(0, 60).forEach(function (w) {
       var hub = hubNote(w), sits = sitsNote(w), on = S.wheel && S.wheel.itemNumber === w.itemNumber;
-      h += '<button class="pick' + (on ? ' on' : '') + (hub.bad ? ' bad' : '') + '" data-act="wheel" data-val="' + esc(w.itemNumber) + '"><span class="g"><span class="n">' + esc(w.brand + ' ' + w.name) + ' · ' + esc(wheelSpec(w)) + '</span><span class="m">' + esc([w.finish, w.partNumber, w.lugSeat ? w.lugSeat + ' seat' : ''].filter(Boolean).join(' · ')) + '</span><span class="m">' + esc(hub.t + (sits ? '. ' + sits : '')) + '</span></span><span class="p">' + money(wheelRetailPrice(w)) + '<br><span class="m">cost ' + money(w.price) + ' · ' + w.qtyAvailable + ' in stock</span></span></button>';
+      h += '<button class="pick' + (on ? ' on' : '') + (hub.bad ? ' bad' : '') + '" data-act="wheel" data-val="' + esc(w.itemNumber) + '"><span class="g"><span class="n">' + esc(w.brand + ' ' + w.name) + ' · ' + esc(wheelSpec(w)) + '</span><span class="m">' + esc([w.finish, w.partNumber, w.lugSeat ? w.lugSeat + ' seat' : ''].filter(Boolean).join(' · ')) + '</span><span class="m">' + esc(hub.t + (sits ? '. ' + sits : '')) + '</span></span><span class="p">' + money(wPrice(w)) + '<br><span class="m">cost ' + money(w.price) + ' · ' + w.qtyAvailable + ' in stock</span></span></button>';
     });
     return h + '</div>' + (list.length > 60 ? '<div class="m">Showing the first 60. Narrow it with a finish or the search box.</div>' : '');
   }
