@@ -84,14 +84,15 @@ Rules:
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-opus-4-5',
-        max_tokens: 400,
+        model: 'claude-opus-5-5',   // was claude-opus-4-5, which shuts off Jan 22, 2027
+        max_tokens: 4000,           // this model thinks before it answers; leave it room
+        output_config: { effort: 'low' },
         messages: [{ role: 'user', content: prompt }],
       }),
     });
 
     const data = await res.json();
-    const rawText = (data.content?.[0]?.text || '').trim();
+    const rawText = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
 
     let parsed;
     try {
