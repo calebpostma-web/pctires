@@ -1,3 +1,4 @@
+import { aiTest, aiText, aiInfo } from './ai-test-core.js';   // TEMPORARY: see ai-test-core.js
 // /functions/tech-specs.js
 // Cloudflare Pages Function — AI-generated tech specs with safety-first prompting
 // Returns torque (as fallback only — prefer verified DB), TPMS freq, cold pressure
@@ -75,6 +76,7 @@ Rules:
 - "notes" should flag known quirks (e.g. "Some trims use 18in wheels with different pressure", "Dual pattern 6x135, 6x139.7").
 - JSON only. No markdown fences, no prose before or after.`;
 
+  const T = await aiTest(body, env);   // null unless a test model was asked for
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -84,14 +86,15 @@ Rules:
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-opus-4-5',
+        model: T ? T.model : 'claude-opus-4-5',
         max_tokens: 400,
+        ...(T ? T.extra : {}),
         messages: [{ role: 'user', content: prompt }],
       }),
     });
 
     const data = await res.json();
-    const rawText = (data.content?.[0]?.text || '').trim();
+    const rawText = (T ? aiText(data) : (data.content?.[0]?.text || '')).trim();
 
     let parsed;
     try {
@@ -102,6 +105,7 @@ Rules:
         ok: false,
         error: 'AI returned unparseable response',
         raw: rawText.slice(0, 500),
+        ...(T ? { _test: aiInfo(T, res, data) } : {}),
       }, 502);
     }
 
@@ -150,6 +154,7 @@ Rules:
         type: parsed.lug_type && parsed.lug_type !== 'unknown' ? parsed.lug_type : null,
       },
       notes: parsed.notes || '',
+      ...(T ? { _test: aiInfo(T, res, data) } : {}),
     });
 
   } catch (err) {

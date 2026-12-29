@@ -1,3 +1,4 @@
+import { aiTest, aiText, aiInfo } from './ai-test-core.js';   // TEMPORARY: see ai-test-core.js
 // functions/vin-decode.js
 // Fallback VIN → year/make/model when NHTSA vPIC returns an incomplete decode.
 //
@@ -155,6 +156,7 @@ Use the WMI (positions 1-3), the VDS (positions 4-8), model year (position 10) a
 Respond with ONLY a JSON object, no other text:
 {"make":"Toyota","model":"Sienna","trim":"LE AWD Hybrid or null","confidence":"high|medium|low"}`;
 
+    const T = await aiTest(body, env);   // null unless a test model was asked for
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -165,18 +167,19 @@ Respond with ONLY a JSON object, no other text:
       body: JSON.stringify({
         // Same model vin-scan.js uses (known-good on this account). Override with a
         // VIN_DECODE_MODEL env var in Cloudflare when models rotate.
-        model: env.VIN_DECODE_MODEL || 'claude-opus-4-5',
+        model: T ? T.model : (env.VIN_DECODE_MODEL || 'claude-opus-4-5'),
         max_tokens: 150,
+        ...(T ? T.extra : {}),
         messages: [{ role: 'user', content: prompt }],
       }),
     });
     const data = await res.json();
     if (!res.ok) {
       // Surface the reason instead of silently returning nothing (vin-scan.js hides these).
-      return json({ ok: !!make, year, make, model: null, trim: series || '', source: 'manufacturer', confidence: make ? 'medium' : 'none', aiError: data?.error?.message || `HTTP ${res.status}` });
+      return json({ ok: !!make, year, make, model: null, trim: series || '', source: 'manufacturer', confidence: make ? 'medium' : 'none', aiError: data?.error?.message || `HTTP ${res.status}`, ...(T ? { _test: aiInfo(T, res, data) } : {}) });
     }
 
-    const raw = (data.content?.[0]?.text || '').replace(/```json|```/g, '').trim();
+    const raw = (T ? aiText(data) : (data.content?.[0]?.text || '')).replace(/```json|```/g, '').trim();
     let ai = {};
     try { ai = JSON.parse(raw); } catch { ai = {}; }
 
@@ -196,6 +199,7 @@ Respond with ONLY a JSON object, no other text:
       trim: aiTrim || series || '',
       source: aiModel ? 'ai' : 'manufacturer',
       confidence: aiModel ? confidence : (finalMake ? 'medium' : 'none'),
+      ...(T ? { _test: aiInfo(T, res, data) } : {}),
     });
   } catch (err) {
     return json({ ok: false, error: err.message }, 500);
