@@ -167,7 +167,7 @@ function buildVoicemailSystemPrompt() {
 const ALLOWED_ORIGINS = new Set(['https://pctires.ca', 'https://www.pctires.ca']);
 const PER_IP_PER_HOUR = 30;
 const GLOBAL_PER_DAY  = 300;
-const MAX_CHARS       = 6000;   // whole conversation sent per question
+const MAX_CHARS       = 20000;  // whole conversation sent per question
 
 function fromOurSite(request) {
   const origin = request.headers.get('Origin') || '';
