@@ -47,6 +47,18 @@ function doPost(e) {
     // Routed here by type:'service'. Writes to the Service Bookings tab so
     // it shows up on the dispatch board. Never touches the Orders tab.
     if (data.type === 'service') {
+      // Owner booking from pctires.ca/book for a website order: MOVE that order's
+      // own Appointment Date/Time on the Orders tab instead of adding a second job.
+      // If the order isn't on the Orders tab, fall through to Service Bookings.
+      if (data.orderNumber && data.replaceOrderAppt) {
+        var moved = updateOrderAppointment(ss, data);
+        if (moved) {
+          try { buildDispatch(ss); } catch (e) {}
+          return ContentService
+            .createTextOutput(JSON.stringify({ status: 'ok', type: 'order', rows: moved }))
+            .setMimeType(ContentService.MimeType.JSON);
+        }
+      }
       let svcSheet = ss.getSheetByName('Service Bookings');
       if (!svcSheet) {
         svcSheet = ss.insertSheet('Service Bookings');
@@ -161,6 +173,27 @@ function doPost(e) {
       .createTextOutput(JSON.stringify({ status: 'error', message: err.message }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+// Sets Appointment Date/Time on every Orders row for data.orderNumber.
+// Returns how many rows changed (0 = order not found).
+function updateOrderAppointment(ss, data) {
+  var sh = ss.getSheetByName('Orders');
+  if (!sh || sh.getLastRow() < 2) return 0;
+  var vals = sh.getDataRange().getValues();
+  var hdr = vals[0].map(function (x) { return String(x).trim(); });
+  var cOrd = hdr.indexOf('Order #'), cDate = hdr.indexOf('Appointment Date'),
+      cTime = hdr.indexOf('Appointment Time'), cSvc = hdr.indexOf('Installation Service');
+  if (cOrd < 0 || cDate < 0 || cTime < 0) return 0;
+  var want = String(data.orderNumber).trim().toUpperCase(), n = 0;
+  for (var r = 1; r < vals.length; r++) {
+    if (String(vals[r][cOrd]).trim().toUpperCase() !== want) continue;
+    sh.getRange(r + 1, cDate + 1).setValue(data.preferredDate || '');
+    sh.getRange(r + 1, cTime + 1).setValue(data.preferredTime || '');
+    if (cSvc > -1 && !String(vals[r][cSvc]).trim() && data.service) sh.getRange(r + 1, cSvc + 1).setValue(data.service);
+    n++;
+  }
+  return n;
 }
 
 // Test function — run manually to verify sheet access

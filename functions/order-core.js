@@ -20,6 +20,7 @@
 
 import { findLug, matchStockKit } from './tech-lugnut-db.js';
 import { prepareReaderLink } from './reader-core.js';
+import { prepareBookLink } from './book-core.js';
 import { issueInvoice, recordPayment } from './invoice-core.js';
 
 const TDG_API_BASE        = 'https://www.tdgaccess.ca/api';
@@ -507,7 +508,7 @@ async function getStripeFee(order, env) {
 }
 
 // ─── Internal notification email ───────────────────────────────────────────────
-function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
+function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink, bookLink) {
   const tdgRef = extractTDGRef(tdgOrder) || 'NOT FOUND';
   const tdgStatus = tdgError
     ? `FAILED &mdash; TDG order did not go through: ${JSON.stringify(tdgError)}`
@@ -721,6 +722,8 @@ function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
     </table>
   </div>
 
+  ${bookLink ? bookLink.html : ''}
+
   <!-- Items -->
   <div style="${cardStyle}">
     <div style="${hdrStyle}">Items</div>
@@ -911,11 +914,13 @@ export async function processOrder(order, env) {
   const feeInfo = await getStripeFee(order, env);
   // Card reader: "Take payment at reader" button for anything still owing.
   const readerLink = await prepareReaderLink(order, env, payState(order));
+  // Owner: "Book install appointment" button (opens pctires.ca/book for this order).
+  const bookLink = await prepareBookLink(order, env);
   try {
     await sendEmail(RESEND_API_KEY, {
       to: NOTIFY_EMAILS,
       subject: `🛞 New Order ${order.orderNumber}${orderSubjectFlag(order)}${tdgError ? ' ⚠️ TDG FAILED' : ''} — ${order.customerName}`,
-      html: buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink),
+      html: buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink, bookLink),
     });
   } catch (e) { console.error('Internal email error:', e); }
 

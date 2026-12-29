@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Book">
+<title>Book Appointment · PC Tires</title>
+<link rel="icon" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/favicon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;900&family=Barlow:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--black:#0a0a0a;--card:#161616;--raised:#1d1d1d;--border:#2a2a2a;--muted:#8a8a8a;--light:#cfcfcf;--white:#f4f4f4;--yellow:#f5c518;--green:#22c55e;--red:#ef4444}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--black);color:var(--white);font-family:'Barlow',sans-serif;font-size:16px;line-height:1.5;min-height:100vh;padding:0 16px 60px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--border);margin-bottom:16px}
+.logo{font-family:'Barlow Condensed',sans-serif;font-size:22px;font-weight:900;letter-spacing:3px}
+.logo span{color:var(--yellow)}
+.tag{font-size:11px;font-weight:800;letter-spacing:1px;padding:4px 8px;border-radius:3px;background:#1d1d1d;border:1px solid var(--border);color:var(--light);text-transform:uppercase}
+.wrap{max-width:560px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--border);border-top:3px solid var(--yellow);border-radius:4px;padding:18px;margin-bottom:16px}
+h2{font-family:'Barlow Condensed',sans-serif;font-size:24px;font-weight:900;letter-spacing:.5px;margin-bottom:4px}
+h3{font-family:'Barlow Condensed',sans-serif;font-size:19px;font-weight:900;letter-spacing:.5px;margin-bottom:8px;text-transform:uppercase}
+.sub{color:var(--muted);font-size:14px}
+label{display:block;font-size:13px;font-weight:700;color:var(--light);margin:12px 0 5px}
+input,select,textarea{width:100%;padding:12px;background:var(--raised);border:1px solid var(--border);border-radius:3px;color:var(--white);font-size:17px;font-family:inherit}
+textarea{min-height:70px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--yellow)}
+input[readonly]{color:var(--light);opacity:.85}
+.phoneRow{display:flex;gap:8px}.phoneRow input{flex:1}
+.mini{display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border:1px solid var(--border);border-radius:3px;color:var(--yellow);text-decoration:none;font-weight:800;font-size:15px;background:var(--raised);white-space:nowrap;font-family:inherit;cursor:pointer}
+.tires{font-size:14px;color:var(--light);line-height:1.6;margin-top:8px}
+.cur{margin-top:10px;padding:10px 12px;border:1px solid #3f3a1a;background:rgba(245,197,24,.08);border-radius:3px;font-size:14px;color:#fde68a}
+.days{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+.day{flex:0 0 auto;min-width:68px;text-align:center;padding:9px 8px;border:1px solid var(--border);border-radius:4px;background:var(--raised);cursor:pointer;user-select:none}
+.day .dw{font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase}
+.day .dn{font-family:'Barlow Condensed',sans-serif;font-size:22px;font-weight:900;line-height:1.1}
+.day .dm{font-size:11px;color:var(--muted)}
+.day.closed .dn{color:var(--muted)}
+.day.sel{border-color:var(--yellow);background:rgba(245,197,24,.14)}
+.day.sel .dn{color:var(--yellow)}
+.hint{font-size:13px;color:var(--muted);margin-top:8px}
+.times{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-top:10px}
+.slot{padding:10px 4px;text-align:center;border:1px solid var(--border);border-radius:3px;background:var(--raised);font-size:14px;font-weight:700;cursor:pointer;user-select:none;position:relative}
+.slot.pub::after{content:'';position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--green)}
+.slot.sel{border-color:var(--yellow);background:var(--yellow);color:#111}
+.chk{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;font-weight:600;cursor:pointer}
+.chk input{width:22px;height:22px;flex:0 0 22px;margin-top:1px;accent-color:#f5c518}
+.prev{font-size:13px;color:var(--muted);background:var(--raised);border:1px dashed var(--border);border-radius:3px;padding:8px 10px;margin-top:6px}
+.btn{display:block;width:100%;padding:16px;margin-top:12px;border:0;border-radius:4px;font-family:inherit;font-size:18px;font-weight:800;cursor:pointer;background:var(--yellow);color:#111}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.ghost{background:transparent;border:1px solid var(--border);color:var(--light);font-size:15px;padding:12px}
+.err{background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.4);color:#fca5a5;padding:10px 12px;border-radius:3px;font-size:14px;margin-top:12px}
+.ok{text-align:center}
+.ok .big{font-size:56px;line-height:1}
+.ok .when{font-family:'Barlow Condensed',sans-serif;font-size:32px;font-weight:900;color:var(--yellow);margin:8px 0 2px}
+.ok ul{list-style:none;text-align:left;margin:14px 0 0;font-size:15px}
+.ok li{padding:7px 0;border-bottom:1px solid var(--border)}
+.hide{display:none!important}
+.summary{position:sticky;bottom:0;background:var(--black);padding:10px 0 6px;border-top:1px solid var(--border)}
+.summary .s{font-size:14px;color:var(--light);text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><div class="logo">PC <span>TIRES</span></div><div class="tag">Book appointment</div></div>
+
+  <!-- Sign in (only when not opened from an order email link) -->
+  <div class="card hide" id="signin">
+    <h2>Owner sign-in</h2>
+    <div class="sub">Tap "Book install appointment" in a New Order email, or sign in here to book any customer.</div>
+    <label for="pw">Owner password</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <button class="btn" id="pwBtn" type="button">Sign in</button>
+    <div class="err hide" id="pwErr"></div>
+  </div>
+
+  <div id="loading" class="card"><div class="sub">Loading…</div></div>
+
+  <div id="form" class="hide">
+    <!-- Order lookup (owner only, no order loaded) -->
+    <div class="card hide" id="lookup">
+      <h3>Find an order</h3>
+      <div class="sub">Type the order # (PCT-…), or skip it and fill in the customer below for a walk-in or phone booking.</div>
+      <div class="phoneRow" style="margin-top:10px"><input id="lkO" placeholder="PCT-XXXXXX" autocapitalize="characters" autocomplete="off"><button class="mini" id="lkBtn" type="button">Load</button></div>
+      <div class="err hide" id="lkErr"></div>
+    </div>
+
+    <div class="card">
+      <h3>Customer</h3>
+      <div class="sub" id="ordLine"></div>
+      <div class="tires" id="tires"></div>
+      <div class="cur hide" id="cur"></div>
+      <label for="fName">Name</label>
+      <input id="fName" autocomplete="off">
+      <label for="fPhone">Phone</label>
+      <div class="phoneRow"><input id="fPhone" type="tel" autocomplete="off"><a class="mini" id="callBtn" href="#">Call</a><a class="mini" id="textBtn" href="#">Text</a></div>
+      <label for="fEmail">Email</label>
+      <input id="fEmail" type="email" autocomplete="off">
+      <label for="fVeh">Vehicle</label>
+      <input id="fVeh" autocomplete="off">
+      <label for="fSvc">Service</label>
+      <select id="fSvc">
+        <option>Tire install</option>
+        <option>Tire swap (customer's tires)</option>
+        <option>Seasonal changeover</option>
+        <option>Tire repair</option>
+        <option>TPMS service</option>
+        <option>Pickup (no install)</option>
+        <option>Other</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h3>Day</h3>
+      <div class="days" id="days"></div>
+      <label for="fDate">Or pick any date</label>
+      <input id="fDate" type="date">
+      <div class="hint" id="dayHint"></div>
+    </div>
+
+    <div class="card">
+      <h3>Time</h3>
+      <div class="sub">Any time works here. <span style="color:var(--green)">&#9679;</span> = a time customers could book online that day.</div>
+      <div class="times" id="times"></div>
+      <label for="fTime">Or type a time</label>
+      <input id="fTime" type="time" step="300">
+    </div>
+
+    <div class="card">
+      <h3>Notes &amp; confirmation</h3>
+      <label for="fNotes">Notes for the schedule (optional)</label>
+      <textarea id="fNotes" placeholder="e.g. bring locking key, wants alignment quote"></textarea>
+      <label class="chk"><input type="checkbox" id="cText" checked><span>Text the customer a confirmation</span></label>
+      <div class="prev" id="smsPrev"></div>
+      <label class="chk"><input type="checkbox" id="cMail"><span>Email the customer a confirmation (with an add-to-calendar button)</span></label>
+    </div>
+
+    <div class="summary">
+      <div class="s" id="sumLine">Pick a day and a time</div>
+      <button class="btn" id="bookBtn" type="button" disabled>Book it</button>
+      <div class="err hide" id="bookErr"></div>
+    </div>
+  </div>
+
+  <div id="done" class="card ok hide">
+    <div class="big">&#9989;</div>
+    <h2>Booked</h2>
+    <div class="when" id="dWhen"></div>
+    <div class="sub" id="dWho"></div>
+    <ul id="dList"></ul>
+    <button class="btn" id="againBtn" type="button">Change it / book again</button>
+    <a class="btn ghost" id="dCall" href="#" style="text-align:center;text-decoration:none">Call customer</a>
+  </div>
+</div>
+
+<script src="/booking-blocks.js"></script>
+<script>
+(function () {
+  'use strict';
+  var Q = new URLSearchParams(location.search);
+  var S = { o: (Q.get('o') || '').trim(), t: Q.get('t') || '', owner: '', who: '', order: null, date: '', time: '' };
+  try { S.owner = localStorage.getItem('pc_owner_token') || sessionStorage.getItem('pc_owner_token') || ''; } catch (e) {}
+
+  var $ = function (id) { return document.getElementById(id); };
+  var MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  var DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function show(id, on) { $(id).classList.toggle('hide', !on); }
+  function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function fromYmd(s) { return new Date(s + 'T12:00:00'); }
+  function shortDay(s) { var d = fromYmd(s); return DAYS[d.getDay()] + ' ' + MONTHS[d.getMonth()].slice(0, 3) + ' ' + d.getDate(); }
+  function fmtTime(min) { var h = Math.floor(min / 60), m = min % 60, h12 = h % 12 === 0 ? 12 : h % 12; return h12 + ':' + String(m).padStart(2, '0') + ' ' + (h < 12 ? 'AM' : 'PM'); }
+  function hhmmToLabel(v) { var m = String(v || '').match(/^(\d{1,2}):(\d{2})/); return m ? fmtTime(+m[1] * 60 + +m[2]) : ''; }
+  function digits(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d; }
+
+  // ── API ──────────────────────────────────────────────────────────────────
+  async function load(o, useOwner) {
+    var url = '/book-appt?o=' + encodeURIComponent(o || '') + (!useOwner && S.t ? '&t=' + encodeURIComponent(S.t) : '');
+    var headers = useOwner && S.owner ? { 'X-Owner-Token': S.owner } : {};
+    var r = await fetch(url, { headers: headers, cache: 'no-store' });
+    var d = await r.json().catch(function () { return {}; });
+    return { status: r.status, d: d };
+  }
+
+  async function start() {
+    var res = null;
+    if (S.o && S.t) res = await load(S.o, false);
+    if ((!res || res.status === 401) && S.owner) { res = await load(S.o, true); if (res.status === 200) S.t = ''; }
+    show('loading', false);
+    if (!res || res.status !== 200 || !res.d.ok) {
+      if (res && res.status === 401 && S.owner) { try { localStorage.removeItem('pc_owner_token'); } catch (e) {} S.owner = ''; }
+      show('signin', true);
+      if (res && res.d && res.d.error && S.o) { $('pwErr').textContent = res.d.error; show('pwErr', true); }
+      return;
+    }
+    S.who = res.d.who;
+    fill(res.d.order, res.d.appt);
+    show('form', true);
+  }
+
+  $('pwBtn').onclick = async function () {
+    var btn = this;
+    show('pwErr', false);
+    btn.disabled = true;
+    try {
+      var r = await fetch('/owner-auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pw').value }) });
+      var d = await r.json().catch(function () { return {}; });
+      if (!r.ok || !d.token) throw new Error(d.error || 'Incorrect password');
+      S.owner = d.token;
+      try { localStorage.setItem('pc_owner_token', d.token); } catch (e) {}
+      show('signin', false); show('loading', true);
+      await start();
+    } catch (e) { $('pwErr').textContent = e.message; show('pwErr', true); }
+    btn.disabled = false;
+  };
+  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('pwBtn').click(); });
+
+  $('lkBtn').onclick = async function () {
+    var o = $('lkO').value.trim().toUpperCase();
+    show('lkErr', false);
+    if (!o) return;
+    var res = await load(o, true);
+    S.o = o;
+    if (res.status === 200 && res.d.order) {
+      fill(res.d.order, res.d.appt);
+      history.replaceState(null, '', '/book?o=' + encodeURIComponent(o));
+    } else {
+      $('lkErr').textContent = res.status === 401 ? 'Sign-in expired. Reload and sign in.'
+        : 'No saved details for ' + o + ' (orders placed before Dec 8 may not have them). Fill the customer in below; the order # still goes on the booking.';
+      show('lkErr', true);
+      $('ordLine').textContent = 'Order ' + o;
+    }
+  };
+
+  // ── Fill the form ───────────────────────────────────────────────────────
+  function fill(order, appt) {
+    S.order = order || null;
+    show('lookup', S.who === 'owner' && !order);
+    if (order) {
+      $('ordLine').textContent = 'Order ' + order.orderNumber + (order.invoiceNumber ? ' · Invoice #' + order.invoiceNumber : '');
+      $('tires').innerHTML = (order.tires || []).map(esc).join('<br>');
+      $('fName').value = order.customerName || '';
+      $('fPhone').value = order.customerPhone || '';
+      $('fEmail').value = order.customerEmail || '';
+      $('fVeh').value = order.vehicle || '';
+      $('fSvc').value = order.installation === false ? 'Pickup (no install)' : 'Tire install';
+    } else if (S.o) {
+      $('ordLine').textContent = 'Order ' + S.o;
+    } else {
+      $('ordLine').textContent = 'Walk-in / phone booking';
+    }
+    var cur = appt ? (shortDay(appt.date) + ' at ' + appt.time + ' (booked here ' + new Date(appt.at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) + ')')
+      : (order && order.appointmentDate ? order.appointmentDate + (order.appointmentTime ? ' at ' + order.appointmentTime : '') + ' (customer picked at checkout)' : '');
+    $('cur').innerHTML = cur ? '<b>Currently booked:</b> ' + esc(cur) + '<br>Booking again moves it.' : '';
+    show('cur', !!cur);
+    // From an order email link, the text/email can only go to that order's customer.
+    var locked = S.who === 'link' && order;
+    $('fPhone').readOnly = !!(locked && order.customerPhone);
+    $('fEmail').readOnly = !!(locked && order.customerEmail);
+    contactLinks(); preview(); sum();
+  }
+
+  function contactLinks() {
+    var d = digits($('fPhone').value);
+    $('callBtn').href = d ? 'tel:' + d : '#';
+    $('textBtn').href = d ? 'sms:' + d : '#';
+    $('dCall').href = d ? 'tel:' + d : '#';
+  }
+  $('fPhone').addEventListener('input', contactLinks);
+
+  // ── Days ────────────────────────────────────────────────────────────────
+  function dayInfo(s) {
+    var closed = false, pub = [];
+    try { closed = bb_isDateBlocked(s); pub = closed ? [] : bb_getAvailableSlots(s); } catch (e) {}
+    return { closed: closed, pub: pub };
+  }
+  function buildDays() {
+    var html = '', now = new Date();
+    for (var i = 0; i < 21; i++) {
+      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, 12);
+      var s = ymd(d), inf = dayInfo(s);
+      var top = i === 0 ? 'Today' : i === 1 ? 'Tmrw' : DAYS[d.getDay()];
+      html += '<div class="day' + (inf.closed ? ' closed' : '') + (S.date === s ? ' sel' : '') + '" data-d="' + s + '"><div class="dw">' + top + '</div><div class="dn">' + d.getDate() + '</div><div class="dm">' + MONTHS[d.getMonth()].slice(0, 3) + '</div></div>';
+    }
+    $('days').innerHTML = html;
+  }
+  $('days').addEventListener('click', function (e) { var el = e.target.closest('.day'); if (el) pickDate(el.getAttribute('data-d')); });
+  $('fDate').addEventListener('change', function () { if (this.value) pickDate(this.value); });
+
+  function pickDate(s) {
+    S.date = s; $('fDate').value = s;
+    var inf = dayInfo(s), d = fromYmd(s);
+    var msg = inf.closed ? 'Shop is normally closed this day (you can still book it here).'
+      : inf.pub.length ? 'Customers can book ' + inf.pub[0] + ' to ' + inf.pub[inf.pub.length - 1] + ' online this day.'
+      : 'Online booking is off this day (walk-in only). You can still book it here.';
+    $('dayHint').textContent = DAYS[d.getDay()] + ' ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + ': ' + msg;
+    buildDays(); buildTimes(); preview(); sum();
+    var sel = document.querySelector('.day.sel'); if (sel && sel.scrollIntoView) sel.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+
+  // ── Times: 7:00 AM to 8:00 PM, every one selectable ─────────────────────
+  function buildTimes() {
+    var pub = S.date ? dayInfo(S.date).pub : [];
+    var html = '';
+    for (var m = 7 * 60; m <= 20 * 60; m += 30) {
+      var t = fmtTime(m);
+      html += '<div class="slot' + (pub.indexOf(t) > -1 ? ' pub' : '') + (S.time === t ? ' sel' : '') + '" data-t="' + t + '">' + t.replace(' ', '&nbsp;') + '</div>';
+    }
+    $('times').innerHTML = html;
+  }
+  $('times').addEventListener('click', function (e) { var el = e.target.closest('.slot'); if (!el) return; S.time = el.getAttribute('data-t'); $('fTime').value = ''; buildTimes(); preview(); sum(); });
+  $('fTime').addEventListener('change', function () { var l = hhmmToLabel(this.value); if (l) { S.time = l; buildTimes(); preview(); sum(); } });
+
+  // ── Preview + summary ───────────────────────────────────────────────────
+  // Must match smsText() in functions/book-appt.js.
+  function smsText() {
+    var svc = $('fSvc').value, what = /install/i.test(svc) ? 'tire install' : 'appointment';
+    var when = (S.date ? shortDay(S.date) : '[day]') + ' at ' + (S.time || '[time]');
+    var msg = 'PC Tires: your ' + what + ' is booked for ' + when + '. 7144 Grande River Line, Pain Court. Need to change it? Call or text 519-397-4686.';
+    if (msg.length > 160) msg = 'PC Tires: your ' + what + ' is booked for ' + when + '. 7144 Grande River Line, Pain Court. Questions? 519-397-4686';
+    return msg;
+  }
+  function preview() { $('smsPrev').textContent = smsText(); show('smsPrev', $('cText').checked); }
+  $('cText').addEventListener('change', preview);
+  $('fSvc').addEventListener('change', preview);
+  function sum() {
+    var ok = !!(S.date && S.time);
+    $('sumLine').textContent = ok ? (shortDay(S.date) + ' at ' + S.time + ($('fName').value ? ' · ' + $('fName').value : '')) : 'Pick a day and a time';
+    $('bookBtn').disabled = !ok;
+  }
+  $('fName').addEventListener('input', sum);
+
+  // ── Book ────────────────────────────────────────────────────────────────
+  $('bookBtn').onclick = async function () {
+    var btn = this;
+    show('bookErr', false);
+    if (!$('fName').value.trim()) { $('bookErr').textContent = 'Enter the customer name.'; show('bookErr', true); return; }
+    btn.disabled = true; btn.textContent = 'Booking…';
+    try {
+      var body = {
+        o: S.o, t: S.t, ownerToken: S.owner || '',
+        date: S.date, time: S.time,
+        name: $('fName').value.trim(), phone: $('fPhone').value.trim(), email: $('fEmail').value.trim(),
+        vehicle: $('fVeh').value.trim(), service: $('fSvc').value, notes: $('fNotes').value.trim(),
+        textCustomer: $('cText').checked, emailCustomer: $('cMail').checked
+      };
+      var r = await fetch('/book-appt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      var d = await r.json().catch(function () { return {}; });
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Could not book. Try again.');
+      $('dWhen').textContent = d.when;
+      $('dWho').textContent = body.name + (S.o ? ' · Order ' + S.o : '') + ' · ' + body.service;
+      var items = [];
+      items.push(d.sheet === 'order' ? '&#10003; Order moved to this time on the schedule sheet (Dispatch + 7 PM email)' : '&#10003; Added to the schedule sheet (Dispatch + 7 PM email)');
+      if (body.textCustomer) items.push(d.sms === 'sent' ? '&#10003; Text sent to the customer' : '&#9888; Text ' + esc(d.sms));
+      if (body.emailCustomer) items.push(d.email === 'sent' ? '&#10003; Confirmation emailed' : '&#9888; Email ' + esc(d.email));
+      $('dList').innerHTML = items.map(function (x) { return '<li>' + x + '</li>'; }).join('');
+      show('form', false); show('done', true);
+      window.scrollTo(0, 0);
+    } catch (e) {
+      $('bookErr').textContent = e.message; show('bookErr', true);
+    }
+    btn.textContent = 'Book it'; sum();
+  };
+  $('againBtn').onclick = function () {
+    show('done', false); show('form', true);
+    $('cur').innerHTML = '<b>Just booked:</b> ' + esc($('dWhen').textContent) + '<br>Booking again moves it.';
+    show('cur', true);
+  };
+
+  buildDays(); buildTimes(); preview();
+  start().catch(function () { show('loading', false); show('signin', true); });
+})();
+</script>
+</body>
+</html>
