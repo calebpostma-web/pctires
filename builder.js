@@ -1,41 +1,43 @@
 /* PC Tires package builder (owner only).
  *
- * One screen for building wheel + tire packages: VIN, fitment, rim size, wheels
- * filtered by finish and stock, tires, package total, saved options, quote links.
+ * A side panel that sits beside the normal site. It does not pick wheels or tires.
+ * It holds the vehicle and its fitment, works out which rim and tire sizes fit, and
+ * runs the site's own searches so the catalogue shows them, pictures and all. On the
+ * catalogue it adds a fit note to each card and a finish filter above the wheels.
+ * Wheels and tires are added to the cart on the site as usual. The panel reads the
+ * cart, checks it against the vehicle, and saves it as Option A, B, C for the customer.
  *
  * Loaded by index.html with one deferred <script> tag. It adds nothing to the page
- * unless the owner is signed in. It reuses the page's own code for everything that
- * touches money (tdgFetch, normaliseTire, normaliseWheel, retailPrice,
- * installPriceEach, wheelLugCount, TDG) and creates quotes through
+ * unless the owner is signed in. Everything that touches money comes from the page's
+ * own code (retailPrice, cartInstallTotal, wheelAccLines, TDG) and quotes go through
  * the existing /quote endpoint, so prices and checkout stay in one place.
- * It never touches the live cart.
  */
 (function () {
   'use strict';
   if (window.__pcBuilder) return;
   window.__pcBuilder = true;
 
-  var KEY = 'pc_builder_v1', MEM = 'pc_fitmem_v1';
+  var KEY = 'pc_builder_v2', MEM = 'pc_fitmem_v1', REC = 'pc_builder_recent_v1';
+  var API = window.__pcbApi || '';          // test hook: another host for /builder-recents
   var LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
-  var S = load() || {};
-  S.veh = S.veh || { year: '', make: '', model: '', trim: '' };
-  S.fit = S.fit || { bolt: '', bore: '', facW: '', facOff: '', src: '' };
-  S.options = S.options || [];
-  S.cust = S.cust || { name: '', phone: '' };
-  if (S.stockOnly === undefined) S.stockOnly = true;
-  if (S.tpms === undefined) S.tpms = true;
-  if (S.lugs === undefined) S.lugs = true;
-  var R = { wheels: null, tires: null, sizes: null, busy: '', err: '', links: false };   // not persisted
+  var W = 420, DOCK_MIN = 1100;             // panel width, and the screen width needed to sit beside the site
+  var S = fill(load());
+  var R = { sizes: null, busy: '', err: '', scans: null, showing: '', cartSig: '', mine: false, wheelSearch: false, tireSearch: false };   // not persisted
 
+  function fresh() { return { vin: '', veh: { year: '', make: '', model: '', trim: '' }, fit: { bolt: '', bore: '', facW: '', facOff: '', src: '' }, sticker: '', onNow: '', spare: '', sizeFrom: '', dia: null, tireSize: '', finish: '', stockOnly: true, options: [], cust: { name: '', phone: '' } }; }
+  function fill(s) { var f = fresh(); s = s || {}; Object.keys(f).forEach(function (k) { if (s[k] === undefined || s[k] === null) s[k] = f[k]; }); return s; }
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
   function mem() { try { return JSON.parse(localStorage.getItem(MEM) || '{}'); } catch (e) { return {}; } }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function money(n) { return '$' + (Math.round(n * 100) / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function num(v) { var n = parseFloat(v); return isFinite(n) ? n : null; }
+  function cap(s) { return String(s || '').toLowerCase().replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
   function owner() { try { return typeof isOwner === 'function' && isOwner(); } catch (e) { return false; } }
+  function wide() { return window.innerWidth >= DOCK_MIN; }
   function vehKey() { var v = S.veh; return [v.year, v.make, v.model].map(function (x) { return String(x || '').trim().toLowerCase(); }).join('|'); }
-  function vehName() { var v = S.veh; return [v.year, v.make, v.model, v.trim].filter(Boolean).join(' '); }
+  function vehName(v) { v = v || S.veh; return [v.year, v.make, v.model, v.trim].filter(Boolean).join(' '); }
+  function theCart() { try { return Array.isArray(cart) ? cart : []; } catch (e) { return []; } }
 
   // ── Tire size maths ─────────────────────────────────────────────
   function parseSize(s) {
@@ -45,7 +47,9 @@
     return { w: w, a: a, d: d, h: d * 25.4 + 2 * w * a / 100, text: w + '/' + a + 'R' + d, li: m[4] ? +m[4] : null, sp: m[5] || '' };
   }
   function pct(h, base) { return (h - base) / base * 100; }
-  function pctText(p) { return Math.abs(p) < 0.05 ? 'same height' : Math.abs(p).toFixed(1) + '% ' + (p > 0 ? 'taller' : 'shorter'); }
+  // Every height in the panel is compared with the door sticker size, and says so.
+  function pctText(p) { return Math.abs(p) < 0.05 ? 'same height as the sticker size' : Math.abs(p).toFixed(1) + '% ' + (p > 0 ? 'taller' : 'shorter') + ' than the sticker size'; }
+  function pctShort(p) { return Math.abs(p) < 0.05 ? 'same height' : Math.abs(p).toFixed(1) + '% ' + (p > 0 ? 'taller' : 'shorter'); }
   function candidates(base, dia) {
     var out = [];
     for (var w = base.w - 20; w <= base.w + 30; w += 10) {
@@ -68,12 +72,12 @@
   function diaNote(d) {
     var st = parseSize(S.sticker), sp = parseSize(S.spare), on = parseSize(S.onNow);
     if (!st) return { t: '', warn: false };
-    if (d === st.d) return { t: 'Door sticker size', warn: false };
-    if (sp && d === sp.d) return { t: 'Factory spare size, so it clears the brakes', warn: false };
-    if (on && d === on.d) return { t: 'On it now', warn: false };
+    if (d === st.d) return { t: 'Door sticker rim size.', warn: false };
+    if (sp && d === sp.d) return { t: 'Same rim size as the factory spare, so it clears the brakes.', warn: false };
+    if (on && d === on.d) return { t: 'Same rim size as what is on it now.', warn: false };
     var floor = Math.min(st.d, sp ? sp.d : st.d);
-    if (d < floor) return { t: 'Below the smallest known factory rim. Brake clearance not confirmed', warn: true };
-    return { t: d > st.d ? 'Upsize' : 'Downsize', warn: false };
+    if (d < floor) return { t: 'Below the smallest known factory rim. Brake clearance is not confirmed.', warn: true };
+    return { t: d > st.d ? 'Larger rim than the door sticker.' : 'Smaller rim than the door sticker.', warn: false };
   }
 
   // ── Fitment: remembered per vehicle, else the site's own table ──
@@ -106,75 +110,188 @@
       var r = await fetch('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/' + encodeURIComponent(vin) + '?format=json');
       var j = await r.json(), d = (j.Results && j.Results[0]) || {};
       if (!d.Make || !d.Model) throw new Error('The decoder did not recognise that VIN.');
-      var cap = function (s) { return String(s || '').toLowerCase().replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); };
-      S.veh = { year: d.ModelYear || '', make: cap(d.Make), model: d.Model || '', trim: d.Trim || '' };
+      S.vin = vin; S.veh = { year: d.ModelYear || '', make: cap(d.Make), model: d.Model || '', trim: d.Trim || '' };
       lookupFit();
-      S.dia = null; S.tireSize = ''; S.wheel = null; S.tire = null; R.wheels = R.tires = R.sizes = null;
+      S.dia = null; S.tireSize = ''; R.sizes = null;
     } catch (e) { R.err = e.message || 'VIN lookup failed.'; }
-    R.busy = ''; save(); render();
+    R.busy = ''; save(); stash(); render();
   }
 
-  // ── TDG lookups (same calls the catalogue makes) ────────────────
-  function rows(r) { return Array.isArray(r) ? r : (r && (r.data || r.products || r.items || r.results)) || []; }
-  async function tdgBoth(params) {
-    var pair = await Promise.all([tdgFetch('search', params), tdgFetch('inventory', params)]);
-    var inv = {}; rows(pair[1]).forEach(function (i) { if (i && i.itemNumber) inv[i.itemNumber] = i; });
-    return { products: rows(pair[0]), inv: inv };
+  // ── Recent vehicles ─────────────────────────────────────────────
+  // Two sources. This browser keeps the last few vehicles worked on here, with their saved options.
+  // The server list is every vehicle scanned in /tech, so a scan on the phone shows up on the computer.
+  function drafts() { try { return JSON.parse(localStorage.getItem(REC) || '[]'); } catch (e) { return []; } }
+  function stash() {
+    var vin = String(S.vin || '').trim().toUpperCase();
+    if (vin.length !== 17 || !S.veh.model) return;
+    var list = drafts().filter(function (d) { return d.id !== vin; });
+    list.unshift({ id: vin, name: vehName(), at: Date.now(), s: S });
+    try { localStorage.setItem(REC, JSON.stringify(list.slice(0, 8))); } catch (e) {}
   }
+  async function loadScans() {
+    if (!window._ownerToken) { R.scans = []; return; }
+    try {
+      var r = await fetch(API + '/builder-recents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ownerToken: window._ownerToken }) });
+      var j = await r.json();
+      R.scans = (j && j.ok && Array.isArray(j.vehicles)) ? j.vehicles : [];
+    } catch (e) { R.scans = []; }
+    render();
+  }
+  function dayLabel(date) {
+    try {
+      var fmt = function (ms) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)); };
+      if (date === fmt(Date.now())) return 'today';
+      if (date === fmt(Date.now() - 864e5)) return 'yesterday';
+      var p = String(date).split('-');
+      return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+p[1] - 1] + ' ' + (+p[2]);
+    } catch (e) { return ''; }
+  }
+  function recentList() {
+    var seen = {}, out = [];
+    drafts().forEach(function (d) { if (d.id === String(S.vin || '').toUpperCase()) return; seen[d.id] = 1; var n = (d.s && d.s.options ? d.s.options.length : 0); out.push({ id: d.id, label: d.name, sub: n ? n + ' option' + (n === 1 ? '' : 's') + ' saved' : 'opened here' }); });
+    (R.scans || []).forEach(function (v) { if (seen[v.vin] || v.vin === String(S.vin || '').toUpperCase()) return; seen[v.vin] = 1; out.push({ id: v.vin, label: vehName({ year: v.year, make: cap(v.make), model: v.model, trim: '' }) || v.vin, sub: 'scanned ' + dayLabel(v.date) + (v.customer ? ' · ' + v.customer : '') }); });
+    return out.slice(0, 10);
+  }
+  function switchTo(id) {
+    stash();
+    var d = drafts().filter(function (x) { return x.id === id; })[0];
+    if (d && d.s) S = fill(d.s);
+    else {
+      var v = (R.scans || []).filter(function (x) { return x.vin === id; })[0]; if (!v) return;
+      S = fresh(); S.vin = v.vin; S.veh = { year: String(v.year || ''), make: cap(v.make), model: v.model || '', trim: v.trim || '' };
+      lookupFit();
+      if (v.size) { S.sticker = v.size; S.sizeFrom = 'tech'; }
+    }
+    R.sizes = null; R.err = ''; R.showing = ''; R.wheelSearch = R.tireSearch = false; save(); render(); refreshSite();
+    if (!S.veh.model && S.vin) decodeVin();
+    else if (S.dia && parseSize(S.sticker)) loadSizes();
+  }
+
+  // ── TDG: which tire sizes exist for this rim (same calls the catalogue makes) ──
+  function rows(r) { return Array.isArray(r) ? r : (r && (r.data || r.products || r.items || r.results)) || []; }
   async function loadSizes() {
     var st = parseSize(S.sticker); if (!st || !S.dia) return;
     var cands = candidates(st, S.dia);
     R.sizes = null; R.busy = 'Checking which ' + S.dia + ' inch tire sizes TDG has…'; render();
     try {
-      var got = await tdgBoth({ tireSizes: cands.map(function (c) { return c.text; }) });
+      var params = { tireSizes: cands.map(function (c) { return c.text; }) };
+      var pair = await Promise.all([tdgFetch('search', params), tdgFetch('inventory', params)]);
+      var inv = {}; rows(pair[1]).forEach(function (i) { if (i && i.itemNumber) inv[i.itemNumber] = i; });
       var count = {};
-      got.products.forEach(function (p) {
+      rows(pair[0]).forEach(function (p) {
         if (/wheel|rim/i.test(p.type || '')) return;
-        var t = normaliseTire(p, got.inv[p.itemNumber]), ps = parseSize(t.size);
+        var t = normaliseTire(p, inv[p.itemNumber]), ps = parseSize(t.size);
         if (!ps) return;
         count[ps.text] = count[ps.text] || { all: 0, stock: 0 };
         count[ps.text].all++; if (t.qtyAvailable >= 4) count[ps.text].stock++;
       });
       R.sizes = cands.map(function (c) { var k = count[c.text] || { all: 0, stock: 0 }; return Object.assign({}, c, k); }).filter(function (c) { return c.all > 0; });
-      if (!S.tireSize || !R.sizes.some(function (c) { return c.text === S.tireSize; })) {
-        // Default: a size already named for this rim (sticker, spare, on it now) if TDG has it.
-        // Otherwise the most-stocked size within 1.5% of the sticker height, since stock depth marks the common fitment.
-        var named = [st, parseSize(S.spare), parseSize(S.onNow)].filter(function (z) { return z && z.d === S.dia; }).map(function (z) { return z.text; });
-        var byStock = function (x, y) { return y.stock - x.stock; };
-        var best = R.sizes.filter(function (c) { return named.indexOf(c.text) >= 0; })[0]
-          || R.sizes.filter(function (c) { return Math.abs(c.p) <= 1.5; }).sort(byStock)[0]
-          || R.sizes.slice().sort(byStock)[0];
-        S.tireSize = best ? best.text : '';
-      }
     } catch (e) { R.err = 'TDG size check failed: ' + (e.message || e); R.sizes = []; }
     R.busy = ''; save(); render();
   }
-  async function loadWheelsFor() {
-    if (!S.fit.bolt || !S.dia) { R.wheels = null; return; }
-    R.wheels = null; R.busy = 'Loading ' + S.dia + ' inch wheels in ' + S.fit.bolt + '…'; render();
+
+  // ── Drive the site's own catalogue ──────────────────────────────
+  function afterShow() { if (!wide()) hide(); }       // on a phone the panel covers the site, so step out of the way
+  async function showWheels() {
+    if (!S.fit.bolt || !S.dia) return;
+    hookSite();
+    R.showing = S.dia + ' inch wheels in ' + S.fit.bolt; R.wheelSearch = true; R.mine = true; render(); afterShow();
     try {
-      var got = await tdgBoth({ boltPatterns: [S.fit.bolt], diameters: [String(S.dia)] });
-      var bp = normBp(S.fit.bolt);
-      R.wheels = got.products.filter(function (p) { return /wheel|rim/i.test(p.type || ''); })
-        .map(function (p) { return normaliseWheel(p, got.inv[p.itemNumber]); })
-        .filter(function (w) { return Math.round(Number(w.diameter)) === S.dia && normBp(w.boltPattern).split(/[,;\/]+/).some(function (part) { return part === bp; }) && w.price > 0; });
-    } catch (e) { R.err = 'TDG wheel lookup failed: ' + (e.message || e); R.wheels = []; }
-    R.busy = ''; render();
+      await loadWheels({ boltPatterns: [S.fit.bolt], diameters: [String(S.dia)] });
+      if (typeof smoothScroll === 'function') smoothScroll('#catalog');
+    } catch (e) { R.err = 'The site could not load wheels: ' + (e.message || e); render(); }
+    R.mine = false;
   }
-  async function loadTiresFor() {
-    if (!S.tireSize) { R.tires = null; return; }
-    R.tires = null; R.busy = 'Loading ' + S.tireSize + ' tires…'; render();
-    try {
-      var got = await tdgBoth({ tireSizes: [S.tireSize, S.tireSize.replace('R', 'r')] });
-      var seen = {};
-      R.tires = got.products.filter(function (p) { return !/wheel|rim/i.test(p.type || ''); })
-        .map(function (p) { return normaliseTire(p, got.inv[p.itemNumber]); })
-        .filter(function (t) { var ps = parseSize(t.size); if (!ps || ps.text !== S.tireSize || !(t.price > 0) || seen[t.itemNumber]) return false; seen[t.itemNumber] = 1; return true; });
-    } catch (e) { R.err = 'TDG tire lookup failed: ' + (e.message || e); R.tires = []; }
-    R.busy = ''; render();
+  async function showTires(size) {
+    var p = (typeof parseRawSize === 'function') ? parseRawSize(size) : null; if (!p) return;
+    hookSite();
+    S.tireSize = size; R.showing = size + ' tires'; R.tireSearch = true; R.mine = true; save(); render(); afterShow();
+    try { await runRawSizeSearch(p, 'builder'); } catch (e) { R.err = 'The site could not load tires: ' + (e.message || e); render(); }
+    R.mine = false;
   }
 
-  // ── Fit notes for one wheel ─────────────────────────────────────
+  // ── On the main site: a fit note on every card, and a finish filter above the wheels ──
+  // The catalogue keeps its own pictures, prices and Add to Cart. This only narrows the list the
+  // builder asked for and writes one line on each card. Searches run from the site itself are left alone.
+  var hooked = false;
+  function boltOk(w) { var bp = normBp(S.fit.bolt); return !bp || normBp(w.boltPattern).split(/[,;\/]+/).some(function (x) { return x === bp; }); }
+  function fitOn() { return !!(R.wheelSearch && S.fit.bolt && owner()); }
+  function hookSite() {
+    if (hooked || typeof window.renderWheels !== 'function' || typeof window.loadWheels !== 'function') return;
+    hooked = true;
+    var drawW = window.renderWheels, loadW = window.loadWheels, drawT = window.renderTires, loadT = window.loadTires;
+    window.loadWheels = function () { if (!R.mine) R.wheelSearch = false; return loadW.apply(this, arguments); };
+    if (typeof loadT === 'function') window.loadTires = function () { if (!R.mine) R.tireSearch = false; return loadT.apply(this, arguments); };
+    window.renderWheels = function () {
+      if (fitOn()) { try { narrow(); } catch (e) {} }
+      var r = drawW.apply(this, arguments);
+      try { if (fitOn()) { noteWheels(); drawStrip(); } else dropStrip(); } catch (e) {}
+      return r;
+    };
+    if (typeof drawT === 'function') window.renderTires = function () { var r = drawT.apply(this, arguments); try { dropStrip(); noteTires(); } catch (e) {} return r; };
+  }
+  function baseWheels() { return allWheels.filter(function (w) { return boltOk(w) && (!S.dia || Math.round(Number(w.diameter)) === S.dia) && (!S.stockOnly || w.qtyAvailable >= 4); }); }
+  function narrow() {
+    var base = baseWheels(), ids = {};
+    if (S.finish && !base.some(function (w) { return (w.finish || 'Other') === S.finish; })) S.finish = '';
+    base.forEach(function (w) { if (!S.finish || (w.finish || 'Other') === S.finish) ids[w.itemNumber] = 1; });
+    filteredWheels = filteredWheels.filter(function (w) { return ids[w.itemNumber]; });
+    var so = document.getElementById('wSortOrder');
+    if (!so || !so.value || so.value === 'default') filteredWheels.sort(function (a, b) { return retailPrice(a) - retailPrice(b); });
+    var n = document.getElementById('wheelCount'); if (n) n.textContent = filteredWheels.length;
+  }
+  function cardItem(card) { var b = card.querySelector('.add-btn'), m = b && String(b.getAttribute('onclick') || '').match(/addToCart\('([^']+)'/); return m ? m[1] : null; }
+  function addNote(card, text, bad, anchorSel) {
+    if (card.querySelector('.pcb-fit')) return;
+    var d = document.createElement('div'); d.className = 'pcb-fit' + (bad ? ' bad' : ''); d.textContent = text;
+    var a = card.querySelector(anchorSel);
+    if (a && a.parentNode) a.parentNode.insertBefore(d, a.nextSibling); else card.appendChild(d);
+  }
+  function noteWheels() {
+    var grid = document.getElementById('tireGrid'); if (!grid) return;
+    var by = {}; allWheels.forEach(function (w) { by[w.itemNumber] = w; });
+    Array.prototype.forEach.call(grid.querySelectorAll('.wheel-card'), function (card) {
+      var w = by[cardItem(card)]; if (!w) return;
+      var hub = hubNote(w), sits = sitsNote(w);
+      addNote(card, [hub.t, sits, w.qtyAvailable + ' in stock'].filter(Boolean).join(' · '), hub.bad, '.wc-bolt');
+    });
+  }
+  function noteTires() {
+    var st = parseSize(S.sticker), grid = document.getElementById('tireGrid');
+    if (!R.tireSearch || !st || !grid || !owner()) return;
+    var by = {}; allTires.forEach(function (t) { by[t.itemNumber] = t; });
+    Array.prototype.forEach.call(grid.querySelectorAll('.tire-card'), function (card) {
+      var t = by[cardItem(card)], ps = t && parseSize(t.size); if (!ps) return;
+      var low = st.li && +t.loadIndex && +t.loadIndex < st.li, p = pctText(pct(ps.h, st.h));
+      addNote(card, [p.charAt(0).toUpperCase() + p.slice(1), low ? 'load index ' + t.loadIndex + ' is below the sticker ' + st.li : '', t.qtyAvailable + ' in stock'].filter(Boolean).join(' · '), low, '.tc-name');
+    });
+  }
+  function dropStrip() { var el = document.getElementById('pcbStrip'); if (el) el.remove(); }
+  function drawStrip() {
+    var grid = document.getElementById('tireGrid'); if (!grid || !grid.parentNode) return;
+    var el = document.getElementById('pcbStrip');
+    if (!el) { el = document.createElement('div'); el.id = 'pcbStrip'; el.addEventListener('click', onStrip); grid.parentNode.insertBefore(el, grid); }
+    var fin = {}; baseWheels().forEach(function (w) { var f = w.finish || 'Other'; fin[f] = (fin[f] || 0) + 1; });
+    var names = Object.keys(fin).sort(function (a, b) { return fin[b] - fin[a]; });
+    var sc = function (label, on, act, val) { return '<button type="button" class="chip' + (on ? ' active' : '') + '" data-pcb="' + act + '" data-val="' + esc(val) + '">' + esc(label) + '</button>'; };
+    var fw = num(S.fit.facW), fo = num(S.fit.facOff);
+    el.innerHTML = '<div class="pcb-t">Fit check for ' + esc(vehName() || 'this vehicle') + ': ' + esc(S.fit.bolt) + (S.fit.bore ? ', hub ' + esc(S.fit.bore) + ' mm' : '') + (fw != null && fo != null ? ', factory wheel ' + fw + ' in wide at ' + sgn(fo) : '') + '. Cheapest first.</div>' +
+      '<div class="pcb-r">' + sc('Full set in stock', S.stockOnly, 'stock', '') + sc('Any finish', !S.finish, 'finish', '') + names.map(function (f) { return sc(f + ' (' + fin[f] + ')', S.finish === f, 'finish', f); }).join('') + '</div>';
+  }
+  function onStrip(e) {
+    var b = e.target.closest && e.target.closest('[data-pcb]'); if (!b) return;
+    if (b.getAttribute('data-pcb') === 'stock') S.stockOnly = !S.stockOnly; else S.finish = b.getAttribute('data-val') || '';
+    save(); refreshSite();
+  }
+  // Redraw the catalogue so the notes follow a change to the vehicle or its fitment.
+  function refreshSite() {
+    try {
+      if (!hooked) return;
+      if (typeof catalogMode !== 'undefined' && catalogMode === 'wheels') applyWheelRefinements(); else if (typeof renderTires === 'function') renderTires();
+    } catch (e) {}
+  }
+
+  // ── Checks on what is in the cart ───────────────────────────────
   function hubNote(w) {
     var bore = num(S.fit.bore), wb = num(w.hubBore);
     if (!bore || !wb) return { t: 'Hub bore not checked', bad: false };
@@ -186,37 +303,75 @@
     var fw = num(S.fit.facW), fo = num(S.fit.facOff), ww = num(w.width), wo = num(w.offset);
     if (fw == null || fo == null || ww == null || wo == null) return '';
     var half = (ww - fw) / 2 * 25.4, out = Math.round(half + (fo - wo)), inn = Math.round(half - (fo - wo));
-    var a = out === 0 ? 'Outer edge sits where the factory wheel did' : 'Sits ' + Math.abs(out) + ' mm ' + (out > 0 ? 'further out' : 'further in');
+    var a = out === 0 ? 'Outer edge sits where the factory wheel did' : 'Sits ' + Math.abs(out) + ' mm ' + (out > 0 ? 'further out' : 'further in') + ' than factory';
     var b = inn === 0 ? '' : ', inner edge ' + Math.abs(inn) + ' mm ' + (inn > 0 ? 'closer to the suspension' : 'further from the suspension');
     return a + b;
   }
-  // The cart charges wheels through retailPrice (rounded to the cent), so the builder does too.
-  function wPrice(w) { return retailPrice(w); }
   function wheelSpec(w) { var o = num(w.offset); return Math.round(w.diameter) + 'x' + w.width + ' ' + (o == null ? '' : (o >= 0 ? '+' : '') + o); }
+  function itemNotes(c) {
+    var out = [];
+    if (c.itemType === 'wheel') {
+      var bp = normBp(S.fit.bolt);
+      if (bp && c.boltPattern && !normBp(c.boltPattern).split(/[,;\/]+/).some(function (p) { return p === bp; })) out.push({ t: 'Bolt pattern ' + c.boltPattern + ' does not match ' + S.fit.bolt, bad: true });
+      if (S.fit.bore) out.push(hubNote(c));
+      var s = sitsNote(c); if (s) out.push({ t: s, bad: false });
+    } else {
+      var st = parseSize(S.sticker), ps = parseSize(c.size);
+      if (st && ps) out.push({ t: cap(pctText(pct(ps.h, st.h)).charAt(0)) + pctText(pct(ps.h, st.h)).slice(1), bad: Math.abs(pct(ps.h, st.h)) > 3 });
+      if (st && st.li && +c.loadIndex && +c.loadIndex < st.li) out.push({ t: 'Load index ' + c.loadIndex + ' is below the door sticker ' + st.li, bad: true });
+      var cw = theCart().filter(function (x) { return x.itemType === 'wheel'; })[0];
+      if (cw && ps && Math.round(Number(cw.diameter)) !== ps.d) out.push({ t: 'This is a ' + ps.d + ' inch tire and the wheel in the cart is ' + Math.round(Number(cw.diameter)) + ' inch', bad: true });
+    }
+    return out;
+  }
+  // The offset that puts a wheel of a given width where the factory wheel sat.
+  function offsetGuide() {
+    var fw = num(S.fit.facW), fo = num(S.fit.facOff); if (fw == null || fo == null) return null;
+    var out = [];
+    for (var w = fw - 0.5; w <= fw + 1.5 + 0.01; w += 0.5) { var half = (w - fw) / 2 * 25.4; out.push({ w: w, outer: Math.round(fo + half), inner: Math.round(fo - half) }); }
+    return out;
+  }
+  function sgn(n) { return (n >= 0 ? '+' : '') + n; }
 
-  // ── Package total, using the site's own rates ───────────────────
-  function totals(o) {
-    var lines = [], sub = 0;
-    if (o.wheel) { lines.push({ k: '4 wheels: ' + o.wheel.brand + ' ' + o.wheel.name, v: 4 * o.wheel.retail }); sub += 4 * o.wheel.retail; }
-    if (o.tire) { lines.push({ k: '4 tires: ' + o.tire.brand + ' ' + o.tire.name, v: 4 * o.tire.retail }); sub += 4 * o.tire.retail; }
-    var inst = 0;
-    if (o.wheel) { inst = 4 * TDG.WHEEL_MOUNT; lines.push({ k: 'Mount and balance, 4 at ' + money(TDG.WHEEL_MOUNT), v: inst }); }
-    else if (o.tire) { var each = o.tire.installEach; inst = 4 * each; lines.push({ k: 'Install, 4 at ' + money(each), v: inst }); }
-    var acc = 0;
-    if (o.wheel && o.tpms) { var tp = 4 * TDG.TPMS_SENSOR; acc += tp; lines.push({ k: 'TPMS sensors, 4 at ' + money(TDG.TPMS_SENSOR), v: tp }); }
-    if (o.wheel && o.lugs) { var n = o.lugCount * 4, lg = Math.round(n * TDG.LUG_NUT * 100) / 100; acc += lg; lines.push({ k: 'Lug nuts, ' + n + ' at ' + money(TDG.LUG_NUT), v: lg }); }
-    var pre = sub + inst + acc, tax = pre * 0.13;
+  // ── What the customer pays for the cart, from the site's own rates ──
+  // The owner's cart is priced at cost on screen, so this adds it up at the customer's price.
+  function poolItem(c) {
+    try { var pool = c.itemType === 'wheel' ? allWheels : allTires; return (pool || []).filter(function (t) { return t.itemNumber === c.itemNumber; })[0] || null; } catch (e) { return null; }
+  }
+  function retailOf(c) { if (typeof c.retailEach === 'number') return c.retailEach; var o = poolItem(c); return o ? retailPrice(o) : null; }
+  function costOf(c) { var o = poolItem(c); if (o && o.price > 0) return o.price; return (owner() && !window._customerViewMode && c.price > 0) ? c.price : null; }
+  function cartTotals() {
+    var list = theCart(), lines = [], sub = 0, cost = 0, known = true;
+    list.forEach(function (c) {
+      var r = retailOf(c), k = costOf(c);
+      if (r == null) { known = false; r = 0; }
+      if (k == null) cost = null; else if (cost != null) cost += k * c.qty;
+      sub += r * c.qty;
+      lines.push({ k: c.qty + ' × ' + c.brand + ' ' + c.name, v: r * c.qty });
+    });
+    var inst = 0, acc = [];
+    try { inst = cartInstallTotal(); acc = wheelAccLines(); } catch (e) {}
+    if (inst > 0) lines.push({ k: theCart().some(function (c) { return c.itemType === 'wheel' && c.install; }) ? 'Mount, balance and install' : 'Install', v: inst });
+    var accSum = 0; acc.forEach(function (l) { accSum += l.amount; lines.push({ k: l.label.replace(/×/g, '×'), v: l.amount }); });
+    var pre = sub + inst + accSum, tax = pre * 0.13;
     lines.push({ k: 'HST 13%', v: tax });
-    var cost = (o.wheel ? 4 * o.wheel.cost : 0) + (o.tire ? 4 * o.tire.cost : 0);
-    return { lines: lines, pre: pre, tax: tax, total: pre + tax, margin: sub - cost };
+    return { lines: lines, total: pre + tax, margin: cost == null ? null : sub - cost, known: known };
   }
-  function current() {
-    var w = S.wheel, t = S.tire;
-    if (!w && !t) return null;
-    return { wheel: w, tire: t, tpms: !!S.tpms, lugs: !!S.lugs, lugCount: lugCount(), dia: S.dia, tireSize: S.tireSize };
+  function cartSig() { return theCart().map(function (c) { return [c.itemNumber, c.qty, c.install ? 1 : 0, c.tpms, c.lugs ? 1 : 0].join(':'); }).join('|'); }
+  function snapCart() {
+    var t = cartTotals();
+    return { total: t.total, items: theCart().map(function (c) {
+      return { itemNumber: c.itemNumber, qty: c.qty, install: !!c.install, itemType: c.itemType || 'tire', tpms: (c.tpms === true || c.tpms === false) ? c.tpms : null, lugs: !!c.lugs,
+        brand: c.brand, name: c.name, size: c.itemType === 'wheel' ? wheelSpec(c) : (parseSize(c.size) || {}).text || c.size || '', finish: c.finish || '',
+        notes: itemNotes(c).map(function (n) { return n.t; }).join('. ') };
+    }) };
   }
-  function snapWheel(w) { return { itemNumber: w.itemNumber, brand: w.brand, name: w.name, partNumber: w.partNumber || '', spec: wheelSpec(w), finish: w.finish || '', retail: wPrice(w), cost: w.price, qty: w.qtyAvailable, hub: hubNote(w).t, sits: sitsNote(w) }; }
-  function snapTire(t) { return { itemNumber: t.itemNumber, brand: t.brand, name: t.name, size: t.size, li: (t.loadIndex || '') + (t.speed || ''), retail: retailPrice(t), cost: t.price, qty: t.qtyAvailable, installEach: installPriceEach(Object.assign({}, t, { itemType: 'tire' })) }; }
+  function optTitle(o) {
+    return o.items.map(function (i) {
+      return i.itemType === 'wheel' ? i.size.split('x')[0] + ' inch ' + i.brand + ' ' + i.name + (i.finish ? ' (' + i.finish + ')' : '') : i.brand + ' ' + i.name + ' ' + i.size;
+    }).join(' with ');
+  }
+  function optExtras(o) { var w = o.items.filter(function (i) { return i.itemType === 'wheel'; })[0]; return w ? (w.tpms === true ? ', TPMS' : '') + (w.lugs ? ', lug nuts' : '') : ''; }
 
   // ── Quote links through the existing /quote endpoint ────────────
   async function makeLinks() {
@@ -224,196 +379,213 @@
     R.busy = 'Creating quote links…'; R.err = ''; render();
     for (var i = 0; i < S.options.length; i++) {
       var o = S.options[i]; if (o.url) continue;
-      var cartItems = [];
-      if (o.wheel) cartItems.push({ itemNumber: o.wheel.itemNumber, qty: 4, install: true, itemType: 'wheel', tpms: !!o.tpms, lugs: !!o.lugs });
-      if (o.tire) cartItems.push({ itemNumber: o.tire.itemNumber, qty: 4, install: true, itemType: 'tire', tpms: null, lugs: false });
       try {
         var res = await fetch('/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          ownerToken: window._ownerToken || '', cart: cartItems, appliedPromo: null, finalTotal: null,
+          ownerToken: window._ownerToken || '', appliedPromo: null, finalTotal: null,
+          cart: o.items.map(function (x) { return { itemNumber: x.itemNumber, qty: x.qty, install: x.install, itemType: x.itemType, tpms: x.tpms, lugs: x.lugs }; }),
           customerName: S.cust.name || '', customerPhone: S.cust.phone || '', note: 'Option ' + LETTERS[i] + (vehName() ? ' for ' + vehName() : '') }) });
         var data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Quote creation failed');
         o.url = data.url;
       } catch (e) { R.err = 'Option ' + LETTERS[i] + ': ' + (e.message || e); break; }
     }
-    R.busy = ''; R.links = true; save(); render();
+    R.busy = ''; save(); stash(); render();
   }
-  function optTitle(o) { return [o.wheel ? o.wheel.spec.split(' ')[0].split('x')[0] + ' inch ' + o.wheel.brand + ' ' + o.wheel.name + (o.wheel.finish ? ' (' + o.wheel.finish + ')' : '') : '', o.tire ? o.tire.brand + ' ' + o.tire.name + ' ' + (parseSize(o.tire.size) || {}).text : ''].filter(Boolean).join(' with '); }
   function customerText() {
     var first = (S.cust.name || '').trim().split(/\s+/)[0];
     var out = [(first ? 'Hi ' + first + ', here' : 'Here') + ' are your options' + (vehName() ? ' for the ' + vehName() : '') + ', installed with tax in:'];
-    S.options.forEach(function (o, i) {
-      var t = totals(o);
-      out.push(LETTERS[i] + ') ' + optTitle(o) + (o.wheel ? (o.tpms ? ', TPMS' : '') + (o.lugs ? ', lug nuts' : '') : '') + ': ' + money(t.total) + (o.url ? '\n' + o.url : ''));
-    });
+    S.options.forEach(function (o, i) { out.push(LETTERS[i] + ') ' + optTitle(o) + optExtras(o) + ': ' + money(o.total) + (o.url ? '\n' + o.url : '')); });
     out.push('Tap the one you want to pay online, or call 519-397-4686.');
     return out.join('\n');
   }
 
   // ── Rendering ───────────────────────────────────────────────────
-  var CSS = '#pcb{position:fixed;inset:0;z-index:99990;background:#111;color:#f0ece0;font-family:Barlow,system-ui,sans-serif;overflow-y:auto;-webkit-overflow-scrolling:touch}' +
-    '#pcb *{box-sizing:border-box}#pcb .bar{position:sticky;top:0;z-index:2;background:#111;border-bottom:1px solid #2c2c2c;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}' +
-    '#pcb .wrap{max-width:1180px;margin:0 auto;padding:16px;display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}#pcb .main{flex:999 1 520px;min-width:0;display:flex;flex-direction:column;gap:14px}#pcb .side{flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:12px}' +
-    '#pcb h2{margin:8px 0 0;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518}#pcb .card{background:#171717;border:1px solid #2c2c2c;border-radius:3px;padding:12px 14px}' +
-    '#pcb input[type=text],#pcb input[type=tel]{width:100%;min-height:44px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;border-radius:3px;padding:8px 10px;font:inherit;font-size:16px}' +
-    '#pcb label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#a8a8a8;flex:1 1 130px;min-width:0}#pcb .row{display:flex;flex-wrap:wrap;gap:10px}' +
-    '#pcb button{font:inherit;cursor:pointer;border-radius:3px}#pcb .btn{min-height:44px;padding:0 14px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;font-weight:600;font-size:15px}#pcb .pri{background:#f5c518;color:#080808;border:none;font-weight:700;min-height:52px;font-size:17px}#pcb .go{background:#19a957;color:#06170d;border:none;font-weight:700;min-height:52px;font-size:17px}' +
-    '#pcb .chip{min-height:40px;padding:0 12px;background:#171717;color:#f0ece0;border:2px solid #2c2c2c;font-size:14px}#pcb .chip.on{border-color:#f5c518;background:#221d08}' +
-    '#pcb .pick{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:10px 12px;background:#171717;color:#f0ece0;border:2px solid #2c2c2c}#pcb .pick.on{border-color:#f5c518;background:#221d08}#pcb .pick.bad{opacity:.5}#pcb .pick .g{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}' +
-    '#pcb .m{font-size:13px;color:#a8a8a8}#pcb .n{font-size:15.5px;font-weight:700}#pcb .p{font-size:16px;font-weight:700;white-space:nowrap;text-align:right}#pcb .warn{background:#2a2010;border:1px solid #6b4e12;color:#ffd27a;padding:10px 12px;border-radius:3px;font-size:14px;line-height:1.45}#pcb .err{background:#2a1212;border:1px solid #7a2a2a;color:#ffb4b4;padding:10px 12px;border-radius:3px;font-size:14px}' +
-    '#pcb .ln{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #2c2c2c;font-size:14.5px}#pcb .tot{display:flex;justify-content:space-between;align-items:baseline;padding:10px 0 2px;font-weight:700}#pcb .tot b{font-size:26px;color:#f5c518}' +
-    '#pcb textarea{width:100%;min-height:170px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;border-radius:3px;padding:10px;font:inherit;font-size:14px}#pcb .list{display:flex;flex-direction:column;gap:6px;max-height:460px;overflow-y:auto}' +
-    '#pcbOpen{position:fixed;left:12px;bottom:12px;z-index:9990;min-height:44px;padding:0 14px;background:#f5c518;color:#080808;border:none;border-radius:3px;font:700 14px Barlow,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.5)}';
+  var P = '#pcb ';
+  var CSS = '#pcb{position:fixed;top:0;right:0;bottom:0;width:' + W + 'px;max-width:100%;z-index:99990;background:#111;color:#f0ece0;border-left:1px solid #3a3a3a;font-family:Barlow,system-ui,sans-serif;font-size:15px;line-height:1.4;overflow-y:auto;-webkit-overflow-scrolling:touch;box-shadow:-6px 0 24px rgba(0,0,0,.45)}' +
+    P + '*{box-sizing:border-box}' + P + '.bar{position:sticky;top:0;z-index:2;background:#111;border-bottom:1px solid #2c2c2c;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px}' +
+    P + '.body{padding:14px;display:flex;flex-direction:column;gap:12px}' +
+    P + 'h2{margin:10px 0 0;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518}' + P + '.card{background:#171717;border:1px solid #2c2c2c;border-radius:3px;padding:12px}' +
+    P + 'input[type=text],' + P + 'input[type=tel]{width:100%;min-height:44px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;border-radius:3px;padding:8px 10px;font:inherit;font-size:16px}' +
+    P + 'label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#a8a8a8;flex:1 1 84px;min-width:0}' + P + '.row{display:flex;flex-wrap:wrap;gap:8px}' +
+    P + 'button{font:inherit;cursor:pointer;border-radius:3px}' + P + '.btn{min-height:44px;padding:0 14px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;font-weight:600;font-size:15px}' + P + '.pri{background:#f5c518;color:#080808;border:none;font-weight:700;min-height:50px;font-size:16px;padding:0 14px}' + P + '.go{background:#19a957;color:#06170d;border:none;font-weight:700;min-height:50px;font-size:16px;padding:0 14px}' + P + 'button:disabled{opacity:.45;cursor:default}' +
+    P + '.chip{min-height:44px;padding:6px 12px;background:#171717;color:#f0ece0;border:2px solid #2c2c2c;font-size:14px;text-align:left}' + P + '.chip.on{border-color:#f5c518;background:#221d08}' + P + '.chip.full{width:100%}' +
+    P + '.m{font-size:13px;color:#a8a8a8}' + P + '.n{font-size:15px;font-weight:700}' + P + '.bad{color:#ffb4b4}' +
+    P + '.warn{background:#2a2010;border:1px solid #6b4e12;color:#ffd27a;padding:10px 12px;border-radius:3px;font-size:14px}' + P + '.err{background:#2a1212;border:1px solid #7a2a2a;color:#ffb4b4;padding:10px 12px;border-radius:3px;font-size:14px}' +
+    P + '.ln{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #2c2c2c;font-size:14px}' + P + '.tot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:8px 0 2px;font-weight:700}' + P + '.tot b{font-size:24px;color:#f5c518}' +
+    P + 'table{width:100%;border-collapse:collapse;font-size:14px}' + P + 'td,' + P + 'th{text-align:left;padding:5px 6px 5px 0;border-bottom:1px solid #2c2c2c;font-weight:400}' + P + 'th{color:#a8a8a8;font-size:12.5px}' +
+    P + 'textarea{width:100%;min-height:150px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;border-radius:3px;padding:10px;font:inherit;font-size:14px}' +
+    '.pcb-fit{font-size:12.5px;line-height:1.4;color:var(--white,#f0ece0);background:var(--raised,#1d1d1d);border-left:3px solid var(--yellow,#f5c518);padding:6px 8px;margin:6px 0}.pcb-fit.bad{border-left-color:#ef4444;color:#ef4444}' +
+    '#pcbStrip{margin:0 0 16px;padding:12px 16px;background:var(--card,#171717);border:1px solid var(--yellow,#f5c518);border-radius:2px;display:flex;flex-direction:column;gap:10px}#pcbStrip .pcb-t{font-size:14px;font-weight:600;color:var(--white,#f0ece0)}#pcbStrip .pcb-r{display:flex;flex-wrap:wrap;gap:8px}' +
+    '#pcbOpen{position:fixed;left:24px;bottom:92px;z-index:9990;min-height:44px;padding:0 14px;background:#f5c518;color:#080808;border:none;border-radius:3px;font:700 14px Barlow,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.5)}' +
+    // Beside the site on a wide screen: the page and everything pinned to the screen give up the panel's width.
+    '@media (min-width:' + DOCK_MIN + 'px){html.pcb-dock body{margin-right:' + W + 'px}html.pcb-dock nav,html.pcb-dock .trust-bar,html.pcb-dock .promo-bar,html.pcb-dock .rebate-ticker,html.pcb-dock .cookie-banner,html.pcb-dock .mobile-menu,html.pcb-dock .overlay,html.pcb-dock .sg-overlay,html.pcb-dock .td-overlay,html.pcb-dock .member-modal-overlay,html.pcb-dock .vin-scan-overlay{right:' + W + 'px!important}html.pcb-dock .toast{right:' + (W + 24) + 'px!important}html.pcb-dock #pcbOpen{display:none}}' +
+    '@media (max-width:' + (DOCK_MIN - 1) + 'px){#pcb{width:100%;border-left:none}html.pcb-dock{overflow:hidden}html.pcb-dock #pcbOpen{display:none}}';
 
-  function chip(label, on, act, val) { return '<button class="chip' + (on ? ' on' : '') + '" data-act="' + act + '" data-val="' + esc(val) + '">' + esc(label) + '</button>'; }
+  function chip(label, on, act, val, cls) { return '<button class="chip' + (on ? ' on' : '') + (cls ? ' ' + cls : '') + '" data-act="' + act + '" data-val="' + esc(val) + '">' + label + '</button>'; }
   function field(label, key, val, ph) { return '<label>' + esc(label) + '<input type="text" data-key="' + key + '" value="' + esc(val) + '" placeholder="' + esc(ph || '') + '" autocomplete="off" autocapitalize="characters"></label>'; }
 
-  function vWheels() {
-    if (!S.dia) return '';
-    if (!S.fit.bolt) return '<div class="warn">Enter the bolt pattern above to see wheels.</div>';
-    if (!R.wheels) return '<div class="m">' + esc(R.busy || 'Tap a rim size to load wheels.') + '</div>';
-    var fin = {}, q = (S.wq || '').toLowerCase();
-    R.wheels.forEach(function (w) { var f = w.finish || 'Other'; if (!S.stockOnly || w.qtyAvailable >= 4) fin[f] = (fin[f] || 0) + 1; });
-    var fins = Object.keys(fin).sort(function (a, b) { return fin[b] - fin[a]; }).slice(0, 10);
-    var list = R.wheels.filter(function (w) {
-      if (S.stockOnly && w.qtyAvailable < 4) return false;
-      if (S.finish && (w.finish || 'Other') !== S.finish) return false;
-      if (q && (w.brand + ' ' + w.name + ' ' + (w.partNumber || '') + ' ' + (w.finish || '')).toLowerCase().indexOf(q) < 0) return false;
-      return true;
-    }).sort(function (a, b) { return wPrice(a) - wPrice(b); });
-    var h = '<div class="row">' + chip('Full set in stock', S.stockOnly, 'stock', '') + chip('Any finish', !S.finish, 'finish', '') + fins.map(function (f) { return chip(f + ' (' + fin[f] + ')', S.finish === f, 'finish', f); }).join('') + '</div>';
-    h += '<input type="text" data-key="wq" value="' + esc(S.wq || '') + '" placeholder="Search brand, model or part number">';
-    h += '<div class="m">' + list.length + ' of ' + R.wheels.length + ' wheels shown, cheapest first</div><div class="list">';
-    list.slice(0, 60).forEach(function (w) {
-      var hub = hubNote(w), sits = sitsNote(w), on = S.wheel && S.wheel.itemNumber === w.itemNumber;
-      h += '<button class="pick' + (on ? ' on' : '') + (hub.bad ? ' bad' : '') + '" data-act="wheel" data-val="' + esc(w.itemNumber) + '"><span class="g"><span class="n">' + esc(w.brand + ' ' + w.name) + ' · ' + esc(wheelSpec(w)) + '</span><span class="m">' + esc([w.finish, w.partNumber, w.lugSeat ? w.lugSeat + ' seat' : ''].filter(Boolean).join(' · ')) + '</span><span class="m">' + esc(hub.t + (sits ? '. ' + sits : '')) + '</span></span><span class="p">' + money(wPrice(w)) + '<br><span class="m">cost ' + money(w.price) + ' · ' + w.qtyAvailable + ' in stock</span></span></button>';
-    });
-    return h + '</div>' + (list.length > 60 ? '<div class="m">Showing the first 60. Narrow it with a finish or the search box.</div>' : '');
+  function vRecent() {
+    var list = recentList(); if (!list.length) return R.scans === null ? '<div class="m">Loading the vehicles scanned in /tech…</div>' : '';
+    return '<div class="m">Recent vehicles. Scans from /tech show up here on any device.</div><div class="row">' + list.map(function (r) { return chip('<b>' + esc(r.label) + '</b><br><span class="m">' + esc(r.sub) + '</span>', false, 'recent', r.id); }).join('') + '</div>';
   }
-  function vTires() {
-    if (!S.tireSize) return '';
-    if (!R.tires) return '<div class="m">' + esc(R.busy || '') + '</div>';
-    var st = parseSize(S.sticker), minLi = st && st.li ? st.li : null, q = (S.tq || '').toLowerCase(), types = {};
-    R.tires.forEach(function (t) { if (!S.stockOnly || t.qtyAvailable >= 4) types[t.type || 'other'] = (types[t.type || 'other'] || 0) + 1; });
-    var list = R.tires.filter(function (t) {
-      if (S.stockOnly && t.qtyAvailable < 4) return false;
-      if (S.ttype && (t.type || 'other') !== S.ttype) return false;
-      if (q && (t.brand + ' ' + t.name).toLowerCase().indexOf(q) < 0) return false;
-      return true;
-    }).sort(function (a, b) { return retailPrice(a) - retailPrice(b); });
-    var h = '<div class="row">' + chip('Any type', !S.ttype, 'ttype', '') + Object.keys(types).map(function (k) { return chip(k + ' (' + types[k] + ')', S.ttype === k, 'ttype', k); }).join('') + '</div>';
-    h += '<input type="text" data-key="tq" value="' + esc(S.tq || '') + '" placeholder="Search brand or model, like Michelin or Open Country">';
-    h += '<div class="m">' + list.length + ' of ' + R.tires.length + ' tires shown, cheapest first' + (minLi ? '. Sticker load index is ' + minLi : '') + '</div><div class="list">';
-    list.slice(0, 60).forEach(function (t) {
-      var on = S.tire && S.tire.itemNumber === t.itemNumber, low = minLi && +t.loadIndex && +t.loadIndex < minLi;
-      h += '<button class="pick' + (on ? ' on' : '') + (low ? ' bad' : '') + '" data-act="tire" data-val="' + esc(t.itemNumber) + '"><span class="g"><span class="n">' + esc(t.brand + ' ' + t.name) + '</span><span class="m">' + esc([t.size, (t.loadIndex || '') + (t.speed || ''), t.type].filter(Boolean).join(' · ')) + (low ? ' · load index below the door sticker' : '') + '</span></span><span class="p">' + money(retailPrice(t)) + '<br><span class="m">cost ' + money(t.price) + ' · ' + t.qtyAvailable + ' in stock</span></span></button>';
-    });
-    return h + '</div>';
+  function vSizes() {
+    var st = parseSize(S.sticker), on = parseSize(S.onNow), spz = parseSize(S.spare), h = '';
+    h += '<h2>3 · Rim size</h2><div class="row">' + diaList().map(function (d) {
+      var nt = diaNote(d), sub = d === st.d ? st.text + ' sticker' : (spz && d === spz.d) ? spz.text + ' spare' : (on && d === on.d) ? on.text + ' on now' : (d > st.d ? 'larger' : 'smaller');
+      return '<button class="chip' + (S.dia === d ? ' on' : '') + '" data-act="dia" data-val="' + d + '" style="' + (nt.warn ? 'border-color:#6b4e12' : '') + '"><b style="font-size:19px">' + d + '"</b><br><span class="m">' + esc(sub) + '</span></button>';
+    }).join('') + '</div>';
+    if (!S.dia) return h + '<div class="m">Tap a rim size to see the tire sizes that fit it and to search wheels.</div>';
+    var dn = diaNote(S.dia);
+    h += '<div class="' + (dn.warn ? 'warn' : 'm') + '">' + esc(dn.t) + '</div>';
+    if (!R.sizes) h += '<div class="m">' + esc(R.busy || 'Checking TDG…') + '</div>';
+    else if (!R.sizes.length) h += '<div class="warn">TDG has no tires within 3% of the sticker height in this rim size.</div>';
+    else {
+      h += '<div class="m">Tire sizes for a ' + S.dia + ' inch rim. Height is compared with the door sticker size, ' + esc(st.text) + '. Stock is how many tire models TDG has a full set of. Tap a size to show those tires on the site.</div>';
+      h += R.sizes.map(function (c) { return chip('<b>' + c.text + '</b> · ' + pctShort(c.p) + ' · ' + c.stock + ' in stock', S.tireSize === c.text, 'tsize', c.text, 'full'); }).join('');
+    }
+    h += '<button class="pri" data-act="wheels"' + (S.fit.bolt ? '' : ' disabled') + '>Show ' + S.dia + ' inch wheels on the site</button>';
+    if (!S.fit.bolt) h += '<div class="warn">Enter the bolt pattern above to search wheels.</div>';
+    else h += '<div class="m">The wheels open in the main catalogue with their pictures. Each card gets a fit note for this vehicle, and the finish filter sits above them.</div>';
+    var g = offsetGuide();
+    if (g) {
+      h += '<div class="card"><div class="n">Offset guide</div><div class="m">Factory wheel is ' + esc(S.fit.facW) + ' in wide at ' + sgn(num(S.fit.facOff)) + '. A lower offset pushes the wheel outward, 1 mm for 1 mm.</div><table><tr><th>Wheel width</th><th>Outer edge like factory</th><th>Inner edge like factory</th></tr>' +
+        g.map(function (r) { return '<tr><td>' + r.w + ' in</td><td>' + sgn(r.outer) + '</td><td>' + sgn(r.inner) + '</td></tr>'; }).join('') + '</table></div>';
+    } else h += '<div class="m">Fill in the factory rim width and offset above to get an offset guide and to see how far each wheel sits in or out.</div>';
+    return h;
   }
-  function vSummary() {
-    var o = current(); if (!o) return '<div class="m">Pick a wheel, a tire, or both.</div>';
-    var t = totals(o), h = '<div class="card">';
+  function vCart() {
+    var list = theCart(), h = '<h2>4 · In the cart now</h2>';
+    if (!list.length) return h + '<div class="m">The cart is empty. Add a wheel, a tire or both on the site and it shows up here with the fit checks.</div>';
+    var t = cartTotals();
+    h += '<div class="card">';
+    list.forEach(function (c) {
+      var isW = c.itemType === 'wheel', notes = itemNotes(c);
+      h += '<div style="padding:0 0 10px"><div class="n">' + esc(c.qty + ' × ' + c.brand + ' ' + c.name) + '</div><div class="m">' + esc(isW ? [wheelSpec(c), c.finish, c.partNumber].filter(Boolean).join(' · ') : [c.size, (c.loadIndex || '') + (c.speed || '')].filter(Boolean).join(' · ')) + '</div>' +
+        notes.map(function (n) { return '<div class="m' + (n.bad ? ' bad' : '') + '">' + esc(n.t) + '</div>'; }).join('') +
+        (isW && c.install ? '<div class="row" style="margin-top:6px">' + chip('TPMS sensors: ' + (c.tpms === true ? 'yes' : 'no'), c.tpms === true, 'tpms', c.itemNumber) + chip(lugCountOf(c) * c.qty + ' lug nuts: ' + (c.lugs ? 'yes' : 'no'), !!c.lugs, 'lugs', c.itemNumber) + '</div>' : '') + '</div>';
+    });
     t.lines.forEach(function (l) { h += '<div class="ln"><span class="m">' + esc(l.k) + '</span><span>' + money(l.v) + '</span></div>'; });
-    h += '<div class="tot"><span>Installed, tax in</span><b>' + money(t.total) + '</b></div><div class="m">Your margin on the wheels and tires: ' + money(t.margin) + '</div></div>';
-    if (o.wheel) h += '<div class="row">' + chip('TPMS sensors: ' + (S.tpms ? 'yes' : 'no'), S.tpms, 'tpms', '') + chip(o.lugCount * 4 + ' lug nuts: ' + (S.lugs ? 'yes' : 'no'), S.lugs, 'lugs', '') + '</div>';
+    h += '<div class="tot"><span>Customer pays, tax in</span><b>' + money(t.total) + '</b></div>';
+    if (t.margin != null) h += '<div class="m">Your margin on the wheels and tires: ' + money(t.margin) + '</div>';
+    if (!t.known) h += '<div class="warn">One item has no customer price loaded yet. Search it on the site again before saving.</div>';
+    h += '</div>';
     var full = S.options.length >= LETTERS.length;
-    return h + '<button class="pri" data-act="saveopt"' + (full ? ' disabled' : '') + '>' + (full ? 'Tray is full' : 'Save as Option ' + LETTERS[S.options.length]) + '</button>';
+    h += '<button class="pri" data-act="saveopt"' + (full || !t.known ? ' disabled' : '') + '>' + (full ? 'Six options is the limit' : 'Save this cart as Option ' + LETTERS[S.options.length]) + '</button>';
+    h += '<button class="btn" data-act="emptycart">Empty the cart</button>';
+    return h;
   }
+  function lugCountOf(c) { try { return wheelLugCount(c); } catch (e) { return lugCount(); } }
   function vTray() {
-    var h = '<h2>Options for this customer</h2>';
-    if (!S.options.length) return h + '<div class="m">Nothing saved yet. Build a package and save it. The vehicle stays loaded, so the next one is quick.</div>';
+    var h = '<h2>5 · Options for this customer</h2>';
+    if (!S.options.length) return h + '<div class="m">Nothing saved yet. Saving keeps the cart as it is, so you can swap one thing and save the next option.</div>';
     S.options.forEach(function (o, i) {
-      var t = totals(o);
-      h += '<div class="card"><div class="tot" style="padding-top:0"><span style="color:#f5c518;font-size:12px;letter-spacing:2px">OPTION ' + LETTERS[i] + '</span><b style="font-size:22px">' + money(t.total) + '</b></div><div class="n">' + esc(optTitle(o)) + '</div><div class="m">' + esc([o.wheel ? o.wheel.spec + ' · ' + o.wheel.hub : '', o.wheel && o.wheel.sits, o.wheel ? (o.tpms ? 'TPMS' : 'no TPMS') + ', ' + (o.lugs ? 'lug nuts' : 'no lug nuts') : ''].filter(Boolean).join('. ')) + '</div>' + (o.url ? '<div class="m" style="word-break:break-all">' + esc(o.url) + '</div>' : '') + '<button class="btn" data-act="rmopt" data-val="' + i + '" style="margin-top:8px">Remove</button></div>';
+      h += '<div class="card"><div class="tot" style="padding-top:0"><span style="color:#f5c518;font-size:12px;letter-spacing:2px">OPTION ' + LETTERS[i] + '</span><b style="font-size:21px">' + money(o.total) + '</b></div><div class="n">' + esc(optTitle(o)) + '</div><div class="m">' + esc(o.items.map(function (x) { return x.notes; }).filter(Boolean).join('. ') + optExtras(o)) + '</div>' + (o.url ? '<div class="m" style="word-break:break-all">' + esc(o.url) + '</div>' : '') + '<button class="btn" data-act="rmopt" data-val="' + i + '" style="margin-top:8px">Remove</button></div>';
     });
     h += '<div class="row"><label>Customer name<input type="text" data-key="cust.name" value="' + esc(S.cust.name) + '"></label><label>Cell<input type="tel" data-key="cust.phone" value="' + esc(S.cust.phone) + '"></label></div>';
     h += '<button class="go" data-act="links">' + (S.options.every(function (o) { return o.url; }) ? 'Links are ready' : 'Create quote links') + '</button>';
-    h += '<textarea id="pcbText" readonly>' + esc(customerText()) + '</textarea><button class="btn" data-act="copy">Copy the text</button><button class="btn" data-act="clear">Start a new customer</button>';
+    h += '<textarea id="pcbText" readonly>' + esc(customerText()) + '</textarea><button class="btn" data-act="copy">Copy the text</button>';
     return h;
   }
   function render() {
     var el = document.getElementById('pcb'); if (!el) return;
     var keep = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('data-key'), pos = keep ? document.activeElement.selectionStart : null, top = el.scrollTop;
-    var st = parseSize(S.sticker), on = parseSize(S.onNow), dias = diaList();
-    var src = S.fit.src === 'saved' ? 'Saved by you for this vehicle.' : S.fit.src === 'table' ? 'From the site table. Not checked for this year, so verify it once and it will be remembered.' : 'Not in the site table. Enter it once and it will be remembered.';
-    var h = '<div class="bar"><b style="font-size:18px">Package builder</b><button class="btn" data-act="close">Close</button></div><div class="wrap"><div class="main">';
+    var st = parseSize(S.sticker), on = parseSize(S.onNow);
+    var src = S.fit.src === 'saved' ? 'Saved by you for this vehicle.' : S.fit.src === 'table' ? 'From the site table. Not checked for this year, so verify it once and it is remembered.' : 'Not in the site table. Enter it once and it is remembered.';
+    var h = '<div class="bar"><b style="font-size:17px">Package builder</b><span class="row"><button class="btn" data-act="clear">New customer</button><button class="btn" data-act="close">' + (wide() ? 'Close' : 'Back to the site') + '</button></span></div><div class="body">';
     if (R.err) h += '<div class="err">' + esc(R.err) + '</div>';
-    h += '<h2>1 · Vehicle</h2><div class="row">' + field('VIN', 'vin', S.vin || '', '17 characters') + '<button class="btn" data-act="decode" style="align-self:flex-end">Decode</button></div>';
+    if (R.showing) h += '<div class="m">The site is showing: ' + esc(R.showing) + '.</div>';
+    h += '<h2>1 · Vehicle</h2>' + vRecent();
+    h += '<div class="row">' + field('VIN', 'vin', S.vin || '', '17 characters') + '<button class="btn" data-act="decode" style="align-self:flex-end">Decode</button></div>';
     h += '<div class="row">' + field('Year', 'veh.year', S.veh.year) + field('Make', 'veh.make', S.veh.make) + field('Model', 'veh.model', S.veh.model) + field('Trim', 'veh.trim', S.veh.trim) + '</div>';
     h += '<div class="row">' + field('Bolt pattern', 'fit.bolt', S.fit.bolt, '6x139.7') + field('Hub bore, mm', 'fit.bore', S.fit.bore, '78.1') + field('Factory rim width, in', 'fit.facW', S.fit.facW, '8.5') + field('Factory offset, mm', 'fit.facOff', S.fit.facOff, '24') + '</div><div class="m">' + esc(src) + ' Lugs per wheel: ' + lugCount() + '.</div>';
-    h += '<h2>2 · Tire sizes</h2><div class="row">' + field('Door sticker size', 'sticker', S.sticker || '', '265/65R18 112T') + field('On it now, if different', 'onNow', S.onNow || '', '285/45R22') + field('Spare, if listed', 'spare', S.spare || '', '265/70R17') + '</div>';
-    if (st && on && Math.abs(pct(on.h, st.h)) >= 0.5) h += '<div class="warn">What is on it now is ' + pctText(pct(on.h, st.h)) + ' than the door sticker size. All sizes below are measured against the sticker.</div>';
-    if (st) {
-      h += '<h2>3 · Rim size</h2><div class="row">' + dias.map(function (d) { var nt = diaNote(d), spz = parseSize(S.spare), sub = d === st.d ? st.text : (spz && d === spz.d) ? spz.text + ' spare' : (on && d === on.d) ? on.text + ' on now' : (d > st.d ? 'Upsize' : 'Downsize'); return '<button class="chip' + (S.dia === d ? ' on' : '') + '" data-act="dia" data-val="' + d + '" style="height:auto;padding:8px 12px;text-align:left;' + (nt.warn ? 'border-color:#6b4e12' : '') + '"><b style="font-size:20px">' + d + '"</b><br><span class="m">' + esc(sub) + '</span></button>'; }).join('') + '</div>';
-      if (S.dia) { var dn = diaNote(S.dia); h += '<div class="' + (dn.warn ? 'warn' : 'm') + '">' + esc(dn.t) + '</div>'; }
-      if (S.dia && R.sizes) h += (R.sizes.length ? '<div class="row">' + R.sizes.map(function (c) { return chip(c.text + ' · ' + pctText(c.p) + ' · ' + c.stock + ' in stock', S.tireSize === c.text, 'tsize', c.text); }).join('') + '</div>' : '<div class="warn">TDG has no tires within 3% of the sticker height in this rim size.</div>');
-      if (S.dia) h += '<h2>4 · Wheels, ' + S.dia + ' inch</h2>' + vWheels();
-      if (S.tireSize) h += '<h2>5 · Tires, ' + esc(S.tireSize) + '</h2>' + vTires();
-      h += '<h2>6 · This package</h2>' + vSummary();
-    } else h += '<div class="m">Enter the door sticker tire size to see rim sizes, wheels and tires.</div>';
-    if (R.busy) h += '<div class="m">' + esc(R.busy) + '</div>';
-    h += '</div><div class="side">' + vTray() + '</div></div>';
+    h += '<h2>2 · Tire sizes</h2><div class="row">' + field('Door sticker', 'sticker', S.sticker || '', '265/65R18 112T') + field('On it now', 'onNow', S.onNow || '', '285/45R22') + field('Spare', 'spare', S.spare || '', '265/70R17') + '</div>';
+    if (S.sizeFrom === 'tech' && st) h += '<div class="warn">' + esc(st.text) + ' came from the /tech scan, which looks up the factory size. Check it against the door sticker.</div>';
+    if (st && on && Math.abs(pct(on.h, st.h)) >= 0.5) h += '<div class="warn">What is on it now is ' + pctText(pct(on.h, st.h)) + '.</div>';
+    h += st ? vSizes() : '<div class="m">Enter the door sticker tire size to see rim sizes and the tire sizes that fit.</div>';
+    if (R.busy && R.sizes) h += '<div class="m">' + esc(R.busy) + '</div>';
+    h += vCart() + vTray() + '</div>';
     el.innerHTML = h; el.scrollTop = top;
     if (keep) { var f = el.querySelector('[data-key="' + keep + '"]'); if (f) { f.focus(); try { f.setSelectionRange(pos, pos); } catch (e) {} } }
+    R.cartSig = cartSig();
   }
 
   // ── Events ──────────────────────────────────────────────────────
-  function setKey(key, val) {
-    var p = key.split('.');
-    if (p.length === 2) S[p[0]][p[1]] = val; else S[key] = val;
-  }
+  function setKey(key, val) { var p = key.split('.'); if (p.length === 2) S[p[0]][p[1]] = val; else S[key] = val; }
   var timer = null;
   function onInput(e) {
     var key = e.target.getAttribute && e.target.getAttribute('data-key'); if (!key) return;
     setKey(key, e.target.value);
+    if (key === 'sticker') S.sizeFrom = '';
     if (key.indexOf('fit.') === 0) rememberFit();
-    if (key === 'veh.make' || key === 'veh.model' || key === 'veh.year') { clearTimeout(timer); timer = setTimeout(function () { lookupFit(); save(); render(); }, 700); }
     save();
-    if (key === 'wq' || key === 'tq' || key === 'sticker' || key === 'onNow' || key === 'spare' || key.indexOf('cust.') === 0 || key.indexOf('fit.') === 0) { clearTimeout(timer); timer = setTimeout(render, 350); }
+    clearTimeout(timer);
+    if (key === 'veh.make' || key === 'veh.model' || key === 'veh.year') timer = setTimeout(function () { lookupFit(); save(); render(); }, 700);
+    else if (key === 'sticker' || key === 'onNow' || key === 'spare') timer = setTimeout(function () { render(); if (S.dia && parseSize(S.sticker)) loadSizes(); }, 600);
+    else if (key.indexOf('fit.') === 0) timer = setTimeout(function () { render(); refreshSite(); }, 600);
+    else if (key !== 'vin') timer = setTimeout(render, 400);
   }
   async function onClick(e) {
     var b = e.target.closest && e.target.closest('[data-act]'); if (!b) return;
     var act = b.getAttribute('data-act'), val = b.getAttribute('data-val');
     R.err = '';
-    if (act === 'close') { var el = document.getElementById('pcb'); if (el) el.remove(); document.documentElement.style.overflow = ''; return; }
+    if (act === 'close') return hide();
     if (act === 'decode') return decodeVin();
-    if (act === 'dia') { S.dia = +val; S.wheel = null; S.tire = null; S.tireSize = ''; S.finish = ''; R.tires = null; save(); await loadSizes(); await Promise.all([loadWheelsFor(), loadTiresFor()]); return; }
-    if (act === 'tsize') { S.tireSize = val; S.tire = null; save(); return loadTiresFor(); }
-    if (act === 'stock') S.stockOnly = !S.stockOnly;
-    if (act === 'finish') S.finish = val;
-    if (act === 'ttype') S.ttype = val;
-    if (act === 'tpms') S.tpms = !S.tpms;
-    if (act === 'lugs') S.lugs = !S.lugs;
-    if (act === 'wheel') { var w = (R.wheels || []).filter(function (x) { return x.itemNumber === val; })[0]; S.wheel = (S.wheel && S.wheel.itemNumber === val) ? null : (w ? snapWheel(w) : null); }
-    if (act === 'tire') { var t = (R.tires || []).filter(function (x) { return x.itemNumber === val; })[0]; S.tire = (S.tire && S.tire.itemNumber === val) ? null : (t ? snapTire(t) : null); }
-    if (act === 'saveopt') { var o = current(); if (o && S.options.length < LETTERS.length) { S.options.push(JSON.parse(JSON.stringify(o))); S.wheel = null; S.tire = null; } }
+    if (act === 'recent') return switchTo(val);
+    if (act === 'dia') { S.dia = +val; S.tireSize = ''; save(); return loadSizes(); }
+    if (act === 'wheels') return showWheels();
+    if (act === 'tsize') return showTires(val);
+    if (act === 'tpms') { try { var cw = theCart().filter(function (c) { return c.itemNumber === val && c.itemType === 'wheel'; })[0]; if (cw) setWheelTpms(val, cw.tpms !== true); } catch (e1) {} }
+    if (act === 'lugs') { try { togWheelLugs(val); } catch (e2) {} }
+    if (act === 'saveopt') { if (theCart().length && S.options.length < LETTERS.length) { S.options.push(snapCart()); stashSoon(); } }
+    if (act === 'emptycart') { try { theCart().map(function (c) { return c.itemNumber; }).forEach(function (n) { removeFromCart(n); }); } catch (e3) {} }
     if (act === 'rmopt') S.options.splice(+val, 1);
     if (act === 'links') { save(); return makeLinks(); }
-    if (act === 'copy') { var ta = document.getElementById('pcbText'); if (ta) { ta.select(); try { (navigator.clipboard && navigator.clipboard.writeText) ? await navigator.clipboard.writeText(ta.value) : document.execCommand('copy'); b.textContent = 'Copied'; } catch (err) { try { document.execCommand('copy'); b.textContent = 'Copied'; } catch (e2) {} } } return; }
-    if (act === 'clear') { if (!confirm('Clear this vehicle and its saved options? Fitment you entered stays remembered.')) return; S = { veh: { year: '', make: '', model: '', trim: '' }, fit: { bolt: '', bore: '', facW: '', facOff: '', src: '' }, options: [], cust: { name: '', phone: '' }, stockOnly: true, tpms: true, lugs: true }; R.wheels = R.tires = R.sizes = null; }
+    if (act === 'copy') { var ta = document.getElementById('pcbText'); if (ta) { ta.select(); try { (navigator.clipboard && navigator.clipboard.writeText) ? await navigator.clipboard.writeText(ta.value) : document.execCommand('copy'); b.textContent = 'Copied'; } catch (err) { try { document.execCommand('copy'); b.textContent = 'Copied'; } catch (e4) {} } } return; }
+    if (act === 'clear') { stash(); S = fresh(); R.sizes = null; R.showing = ''; R.wheelSearch = R.tireSearch = false; refreshSite(); }     // the vehicle and its options stay under Recent vehicles
     save(); render();
   }
+  function stashSoon() { save(); stash(); }
 
+  // ── Open, close, and watching the cart ──────────────────────────
+  var watch = null;
+  function css() { if (!document.getElementById('pcbCss')) { var st = document.createElement('style'); st.id = 'pcbCss'; st.textContent = CSS; document.head.appendChild(st); } }
   function open() {
     if (!owner()) return;
-    if (document.getElementById('pcb')) return;
-    if (!document.getElementById('pcbCss')) { var st = document.createElement('style'); st.id = 'pcbCss'; st.textContent = CSS; document.head.appendChild(st); }
-    var el = document.createElement('div'); el.id = 'pcb';
-    el.addEventListener('click', onClick); el.addEventListener('input', onInput);
-    document.body.appendChild(el); document.documentElement.style.overflow = 'hidden';
-    render();
-    if (S.dia && parseSize(S.sticker)) loadSizes().then(function () { return Promise.all([loadWheelsFor(), loadTiresFor()]); });
+    css();
+    if (!document.getElementById('pcb')) {
+      var el = document.createElement('div'); el.id = 'pcb';
+      el.addEventListener('click', onClick); el.addEventListener('input', onInput);
+      document.body.appendChild(el);
+    }
+    document.documentElement.classList.add('pcb-dock');
+    try { localStorage.setItem('pc_builder_open', '1'); } catch (e) {}
+    hookSite(); render();
+    if (R.scans === null) loadScans();
+    if (S.dia && parseSize(S.sticker) && !R.sizes) loadSizes();
+    clearInterval(watch);
+    watch = setInterval(function () { if (!document.getElementById('pcb')) return clearInterval(watch); if (cartSig() !== R.cartSig) render(); }, 800);
+  }
+  function hide() {
+    stash();
+    var el = document.getElementById('pcb'); if (el) el.remove();
+    clearInterval(watch);
+    document.documentElement.classList.remove('pcb-dock');
+    try { localStorage.removeItem('pc_builder_open'); } catch (e) {}
   }
   function ensureButton() {
     var b = document.getElementById('pcbOpen');
-    if (!owner()) { if (b) b.remove(); return; }
+    if (!owner()) { if (b) b.remove(); if (document.getElementById('pcb')) hide(); return; }
     if (b) return;
-    if (!document.getElementById('pcbCss')) { var st = document.createElement('style'); st.id = 'pcbCss'; st.textContent = CSS; document.head.appendChild(st); }
+    css();
     b = document.createElement('button'); b.id = 'pcbOpen'; b.type = 'button'; b.textContent = 'Package builder';
     b.addEventListener('click', open); document.body.appendChild(b);
+    // On the computer the panel comes back by itself after a page reload, so it stays beside the site.
+    var was = false; try { was = localStorage.getItem('pc_builder_open') === '1'; } catch (e) {}
+    if (was && wide()) open();
   }
+  window.addEventListener('resize', function () { if (document.getElementById('pcb')) render(); });
   window.pcBuilderOpen = open;
-  window.__pcBuilderTest = { parseSize: parseSize, candidates: candidates, totals: totals, pct: pct };
+  window.__pcBuilderTest = { parseSize: parseSize, candidates: candidates, pct: pct, offsetGuide: function (w, o) { S.fit.facW = w; S.fit.facOff = o; return offsetGuide(); } };
   // Owner sign-in is restored after page load, so keep checking for a while, then lightly.
   var tries = 0, iv = setInterval(function () { ensureButton(); if (++tries > 40) { clearInterval(iv); setInterval(ensureButton, 5000); } }, 500);
 })();
