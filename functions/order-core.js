@@ -20,6 +20,7 @@
 
 import { findLug, matchStockKit } from './tech-lugnut-db.js';
 import { prepareReaderLink } from './reader-core.js';
+import { prepareBookLink } from './book-core.js';
 import { issueInvoice, recordPayment } from './invoice-core.js';
 
 const TDG_API_BASE        = 'https://www.tdgaccess.ca/api';
@@ -58,27 +59,6 @@ async function recordDone(env, key, result) {
   if (INMEM_DONE.size > 100) {
     const oldest = [...INMEM_DONE.entries()].sort((a, b) => a[1].at - b[1].at)[0];
     if (oldest) INMEM_DONE.delete(oldest[0]);
-  }
-}
-
-// ─── Atomic claim (D1) ─────────────────────────────────────────────────────────
-// KV is eventually consistent: on a card order the browser path and the Stripe
-// webhook arrive within milliseconds, both read "nothing" from KV, and both sent
-// the emails (Dec 2026: about half of card orders gave Caleb and the customer two
-// copies). D1 is strongly consistent, so exactly one caller gets this claim.
-// A claim older than 24h can be taken again (same window as the KV marker).
-// If D1 is missing or errors, fall back to the KV check alone (old behaviour).
-async function claimOrder(env, key) {
-  const db = env && env.INVOICE_DB;
-  if (!db || !key) return true;
-  try {
-    await db.prepare('CREATE TABLE IF NOT EXISTS order_claims (key TEXT PRIMARY KEY, at TEXT NOT NULL)').run();
-    const r = await db.prepare("INSERT INTO order_claims (key, at) VALUES (?1, datetime('now')) " +
-      "ON CONFLICT(key) DO UPDATE SET at = excluded.at WHERE order_claims.at < datetime('now', '-1 day')").bind(String(key)).run();
-    return !!(r && r.meta && r.meta.changes > 0);
-  } catch (e) {
-    console.error('Order claim (D1) failed, using KV dedup only:', e.message);
-    return true;
   }
 }
 
@@ -528,7 +508,7 @@ async function getStripeFee(order, env) {
 }
 
 // ─── Internal notification email ───────────────────────────────────────────────
-function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
+function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink, bookLink) {
   const tdgRef = extractTDGRef(tdgOrder) || 'NOT FOUND';
   const tdgStatus = tdgError
     ? `FAILED &mdash; TDG order did not go through: ${JSON.stringify(tdgError)}`
@@ -742,6 +722,8 @@ function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
     </table>
   </div>
 
+  ${bookLink ? bookLink.html : ''}
+
   <!-- Items -->
   <div style="${cardStyle}">
     <div style="${hdrStyle}">Items</div>
@@ -784,13 +766,6 @@ function buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink) {
   </div>
 
   ${readerLink ? readerLink.html : ''}
-
-  ${order.invoiceNumber ? `
-  <!-- Edit the invoice in AI Bookkeeper (shop copy only): add TPMS, take off install, change a price, then save and send -->
-  <div style="margin:0 0 16px;text-align:center">
-    <a href="https://aibookkeeper.ca/app#invoice=${encodeURIComponent(order.invoiceNumber)}&order=${encodeURIComponent(order.orderNumber || '')}" style="display:inline-block;background:#ffffff;color:#111111;border:2px solid #111111;text-decoration:none;font-weight:800;font-size:14px;padding:10px 22px">&#9999;&#65039; Edit invoice #${order.invoiceNumber}</a>
-    <div style="font-size:12px;color:#666;margin-top:6px">Opens AI Bookkeeper. Add a TPMS, take off install, change a price, then save and send. The books follow.</div>
-  </div>` : ''}
 
   ${cost ? `
   <!-- PC Tires cost (TDG) -->
@@ -875,10 +850,6 @@ export async function processOrder(order, env) {
     console.log('Duplicate order suppressed for key:', key);
     return { ...existing, duplicate: true };
   }
-  if (!(await claimOrder(env, key))) {
-    console.log('Duplicate order suppressed (D1 claim) for key:', key);
-    return { success: true, orderNumber: order.orderNumber, pending: true, duplicate: true };
-  }
 
   // Reserve the key IMMEDIATELY — before placing the TDG order or sending any email —
   // so the two paths that call processOrder (the browser via send-order-email.js AND
@@ -943,11 +914,13 @@ export async function processOrder(order, env) {
   const feeInfo = await getStripeFee(order, env);
   // Card reader: "Take payment at reader" button for anything still owing.
   const readerLink = await prepareReaderLink(order, env, payState(order));
+  // Owner: "Book install appointment" button (opens pctires.ca/book for this order).
+  const bookLink = await prepareBookLink(order, env);
   try {
     await sendEmail(RESEND_API_KEY, {
       to: NOTIFY_EMAILS,
       subject: `🛞 New Order ${order.orderNumber}${orderSubjectFlag(order)}${tdgError ? ' ⚠️ TDG FAILED' : ''} — ${order.customerName}`,
-      html: buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink),
+      html: buildInternalEmail(order, tdgOrder, tdgError, feeInfo, readerLink, bookLink),
     });
   } catch (e) { console.error('Internal email error:', e); }
 
