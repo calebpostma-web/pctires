@@ -165,9 +165,8 @@ Respond with ONLY a JSON object, no other text:
       body: JSON.stringify({
         // Same model vin-scan.js uses (known-good on this account). Override with a
         // VIN_DECODE_MODEL env var in Cloudflare when models rotate.
-        model: env.VIN_DECODE_MODEL || 'claude-sonnet-5-5',
-        max_tokens: 1000,
-        thinking: { type: 'between_tools' },   // answer straight away, no thinking first
+        model: env.VIN_DECODE_MODEL || 'claude-opus-4-5',
+        max_tokens: 150,
         messages: [{ role: 'user', content: prompt }],
       }),
     });
@@ -177,7 +176,7 @@ Respond with ONLY a JSON object, no other text:
       return json({ ok: !!make, year, make, model: null, trim: series || '', source: 'manufacturer', confidence: make ? 'medium' : 'none', aiError: data?.error?.message || `HTTP ${res.status}` });
     }
 
-    const raw = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').replace(/```json|```/g, '').trim();
+    const raw = (data.content?.[0]?.text || '').replace(/```json|```/g, '').trim();
     let ai = {};
     try { ai = JSON.parse(raw); } catch { ai = {}; }
 
