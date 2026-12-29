@@ -80,6 +80,12 @@ details summary::-webkit-details-marker{display:none}
     <div class="note warn hide" id="oDebitOnly">Debit only on this order (discount pricing). The reader will refuse credit cards.</div>
     <button class="btn" id="oSend">Send to reader</button>
     <button class="btn ghost" id="oOther">Paid another way (e-transfer / cash)</button>
+    <div id="oOwnerBox" class="hide" style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--border)">
+      <div class="sub" style="margin-bottom:2px">Owner: split the payment or change the order</div>
+      <button class="btn ghost" id="oPart">Card for part of it (rest cash / e-transfer)</button>
+      <button class="btn ghost" id="oAdjust">Adjust the price (up or down)</button>
+      <button class="btn ghost" id="oNoInstall">No install: tires only</button>
+    </div>
     <div class="err hide" id="oErr"></div>
   </div>
 
@@ -245,6 +251,9 @@ details summary::-webkit-details-marker{display:none}
       if (!paid && document.activeElement !== $('oEmail')) $('oEmail').value = o.customerEmail || '';
       window._orderDue = o.due;
       $('oSend').textContent = 'Send ' + money(o.due) + ' to reader';
+      window._orderPaid = paid; window._orderInstall = o.installTotal || 0;
+      window._orderPreTax = round2(o.total - o.tax);
+      ownerBox();
       err($('oErr'), '');
     });
   }
@@ -252,6 +261,80 @@ details summary::-webkit-details-marker{display:none}
   $('oOther').onclick = function () {
     if (!owner) { err($('oErr'), 'Log in below first (owner password) to record an e-transfer or cash payment.'); $('loginBox').scrollIntoView({ behavior: 'smooth' }); return; }
     payOther(window._orderDue, { email: $('oEmail').value.trim() }, loadOrder, true);
+  };
+
+  // ── Owner: part card payment / change the order ───────────────────────────
+  function ownerBox() {
+    var on = !!owner && window._orderPaid === false;
+    show($('oOwnerBox'), on);
+    show($('oNoInstall'), on && window._orderInstall > 0);
+  }
+  function amountInput(id, val, label) {
+    var inp = el('input'); inp.type = 'number'; inp.step = '0.01'; inp.min = '0'; inp.id = id;
+    inp.setAttribute('inputmode', 'decimal'); inp.setAttribute('aria-label', label);
+    inp.value = Number(val || 0).toFixed(2); inp.style.margin = '6px 0 10px'; inp.style.textAlign = 'center';
+    return inp;
+  }
+  function problemLine(msg) { var pe = el('div', 'det', msg); pe.style.color = '#ff6b6b'; pe.style.fontWeight = '700'; return pe; }
+  $('oPart').onclick = function () {
+    err($('oErr'), '');
+    var due = window._orderDue;
+    (function ask(problem, val) {
+      var inp = amountInput('partAmt', val != null ? val : due, 'Amount for the card');
+      openOv([el('div', 'msg', 'How much goes on the card?'),
+        el('div', 'det', money(due) + ' owing. Record the cash or e-transfer part with "Paid another way" (before or after).'),
+        inp, problem ? problemLine(problem) : null,
+        btn('Send to reader', '', function () {
+          var v = round2(inp.value);
+          if (!(v >= 1)) return ask('Enter at least $1.00.', inp.value);
+          if (v > due + 0.001) return ask('That is more than the ' + money(due) + ' owing.', inp.value);
+          runPayment({ email: $('oEmail').value.trim(), amount: v }, loadOrder);
+        }),
+        btn('Cancel', 'ghost', closeOv)]);
+    })();
+  };
+  function changeOrder(params, doing) {
+    openOv([el('div', 'spin'), el('div', 'msg', doing)]);
+    api('change_order', params).then(function (r) {
+      if (r.error) { if (r.needLogin) logout(); return failOv(r.error); }
+      openOv([el('div', 'big', '✓'), el('div', 'msg', 'Order changed'),
+        el('div', 'det', r.what + '. Total ' + money(r.oldTotal) + ' → ' + money(r.total) + '. Now owing ' + money(r.due) + '. Same invoice number; the change is on the record.'),
+        btn('Done', '', function () { closeOv(); loadOrder(); })], 'ok');
+    });
+  }
+  $('oNoInstall').onclick = function () {
+    err($('oErr'), '');
+    openOv([el('div', 'amt', '-' + money(window._orderInstall)), el('div', 'msg', 'Take the installation off this order?'),
+      el('div', 'det', 'Tires only (customer is getting them put on elsewhere). HST and the total are worked out again. The invoice keeps its number and shows the change.'),
+      btn('Yes, tires only', '', function () { changeOrder({ change: 'no_install' }, 'Changing the order…'); }),
+      btn('Cancel', 'ghost', closeOv)]);
+  };
+  // One screen: price up (TPMS sensor, stems…) or down (discount, 2 tires not 4, broke a lug…).
+  // The note goes on the invoice line and on the sales journal.
+  $('oAdjust').onclick = function () {
+    err($('oErr'), '');
+    var dir = 'down';
+    (function ask(problem, val, why) {
+      var up = btn('▲ Up', dir === 'up' ? '' : 'ghost', function () { dir = 'up'; ask(null, inp.value, rs.value); });
+      var dn = btn('▼ Down', dir === 'down' ? '' : 'ghost', function () { dir = 'down'; ask(null, inp.value, rs.value); });
+      var row = el('div'); row.style.display = 'grid'; row.style.gridTemplateColumns = '1fr 1fr'; row.style.gap = '8px';
+      row.appendChild(up); row.appendChild(dn);
+      var inp = amountInput('adjAmt', val != null ? val : 0, 'Amount before tax');
+      var rs = el('input'); rs.id = 'adjNote'; rs.maxLength = 80; rs.value = why || '';
+      rs.placeholder = dir === 'up' ? 'Note, e.g. TPMS sensor' : 'Note, e.g. only 2 tires, broke a lug';
+      rs.setAttribute('aria-label', 'Note for the price change');
+      rs.style.marginTop = '10px';
+      openOv([el('div', 'msg', 'Adjust the price'), row, rs,
+        el('div', 'det', 'Amount ' + (dir === 'up' ? 'to add' : 'to take off') + ', before tax. HST follows it.'),
+        inp, problem ? problemLine(problem) : null,
+        btn(dir === 'up' ? 'Add it' : 'Take it off', '', function () {
+          var v = round2(inp.value), w = rs.value.trim();
+          if (!w) return ask('Add a short note (it goes on the record).', inp.value, w);
+          if (!(v >= 0.01)) return ask('Enter the amount before tax.', inp.value, w);
+          changeOrder({ change: dir === 'up' ? 'charge' : 'discount', amount: v, desc: w }, 'Changing the price…');
+        }),
+        btn('Cancel', 'ghost', closeOv)]);
+    })();
   };
 
   // ── Paid another way (e-transfer / cash) ──────────────────────────────────
@@ -328,6 +411,7 @@ details summary::-webkit-details-marker{display:none}
   // ── Login ─────────────────────────────────────────────────────────────────
   function setLoggedIn(on) {
     show($('loginBox'), !on); show($('walkForm'), on); show($('refCard'), on); show($('logout'), on);
+    if (window._orderPaid !== undefined) ownerBox();
     if (on) loadRecent();
   }
   function logout() {

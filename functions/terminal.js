@@ -18,6 +18,8 @@
  *   refund_status { ownerToken, pi }
  *   paid_other { ownerToken, method: etransfer|cash, rid, (o,t) | (desc, preTax, name, email) }
  *                                  balance / walk-in paid by e-transfer or cash (no reader)
+ *   books_receipt { id: 'books:…' }  email the order's receipt for a payment AI Bookkeeper matched to it
+ *                                  (allowed only when the books wrote a receipt_requests row; once per payment)
  *
  * Invoice numbers (invoice-core.js, D1 INVOICE_DB): live mode only. Walk-ins get
  * the next number when paid; order payments go on the order's invoice. Test mode
@@ -39,7 +41,7 @@ import { verifyOwnerToken } from './owner-token.js';
 import {
   verifyOrderLink, buildReceiptEmail, methodLabel, isInterac, orderLines, r2, money,
 } from './reader-core.js';
-import { issueInvoice, findInvoice, recordPayment, setInvoiceEmail } from './invoice-core.js';
+import { issueInvoice, findInvoice, recordPayment, setInvoiceEmail, updateInvoiceAmounts } from './invoice-core.js';
 
 const SHOP_EMAIL = 'postmacontracting@gmail.com';
 // Live receipts (walk-in, paid another way, order balances) copy both shop inboxes,
@@ -136,14 +138,44 @@ async function upsertPay(env, c, o, entry) {
   return arr;
 }
 
-async function loadOrder(env, c, o) {
+async function loadOrder(env, c, o, opt) {
   const raw = await kvGet(env, 'rd:order:' + o);
   if (!raw) return null;
   let snap;
   try { snap = JSON.parse(raw); } catch (e) { return null; }
   const pays = await getPays(env, c, o);
+  if (c.live && !(opt && opt.noBooks)) await fromBooks(env, snap, pays);
   const paidHere = r2(pays.reduce((s, p) => s + Number(p.amount || 0), 0));
   return { snap, pays, paidHere, due: Math.max(0, r2(snap.due - paidHere)) };
+}
+
+// AI Bookkeeper (aibookkeeper.ca) writes into this D1 too, so the reader and the books agree
+// (Caleb, Dec 16: "anything on one should happen on the other"):
+//  - payments recorded in the books (cash / cheque / e-transfer typed on the phone app) are rows
+//    with id 'books:<n>' on the order's invoice: they count here like a payment taken on the reader;
+//  - a price changed in the books updates the invoice's amounts with a note starting "[books]":
+//    the order takes that total (as a price adjustment, so the counter's own changes still add up),
+//    and the change is saved onto the order the first time it is seen.
+async function fromBooks(env, s, pays) {
+  if (!env.INVOICE_DB || !s || !s.orderNumber) return;
+  try {
+    const inv = await env.INVOICE_DB.prepare('SELECT seq, pre_tax, tax, total, note FROM invoices WHERE ref = ?1').bind('order:' + s.orderNumber).first();
+    if (!inv) return;
+    const rows = (await env.INVOICE_DB.prepare("SELECT id, at, method, amount, note FROM payments WHERE invoice_seq = ?1 AND id LIKE 'books:%'").bind(inv.seq).all()).results || [];
+    for (const r of rows) if (!pays.some((p) => p.id === r.id)) pays.push({ id: r.id, amount: Number(r.amount || 0), label: String(r.method || 'Payment') + ' (recorded in the books)', at: r.at, books: true });
+    const notes = String(inv.note || '').split(' | ');
+    const lastBooks = notes.map((x) => /^\[books\]/.test(x)).lastIndexOf(true);
+    const lastCounter = notes.map((x) => /^Changed at the counter/.test(x)).lastIndexOf(true);
+    if (lastBooks >= 0 && lastBooks > lastCounter && inv.total != null && Math.abs(Number(inv.total) - Number(s.total || 0)) >= 0.01) {
+      const extras = (s.extraLines || []).reduce((t, x) => t + Number(x.amount || 0), 0);
+      const basePre = r2((s.subtotal || 0) + (s.installTotal || 0) + (s.addonTotal || 0) - (s.discount || 0) + extras);
+      const oldTotal = s.total;
+      s.priceAdjust = r2(Number(inv.pre_tax) - basePre); s.priceReason = '';
+      s.tax = r2(Number(inv.tax)); s.total = r2(Number(inv.total)); s.due = r2(s.total - (s.priorPaid || 0));
+      s.changes = (s.changes || []).concat([{ at: new Date().toISOString(), what: 'price changed in the books: ' + notes[lastBooks].replace(/^\[books\]\s*/, ''), reason: '', oldTotal, newTotal: s.total }]);
+      await kvPut(env, 'rd:order:' + s.orderNumber, JSON.stringify(s), 365 * 24 * 3600);
+    }
+  } catch (e) { console.error('fromBooks', s.orderNumber, e); }
 }
 
 // The order's invoice number. Orders placed before invoice numbering existed get
@@ -206,7 +238,8 @@ function orderReceipt(st, extra) {
       date: shopDate(s.orderDate || s.savedAt),
     });
   }
-  for (const p of st.pays) payments.push({ label: p.label, amount: p.amount, date: shopDate(p.at) });
+  // "(recorded in the books)" is for the reader page, not for the customer's receipt
+  for (const p of st.pays) payments.push({ label: String(p.label || '').replace(/\s*\(recorded in the books\)$/, ''), amount: p.amount, date: shopDate(p.at) });
   return {
     subject: `Receipt${extra.invoice && extra.invoice !== 'TEST' ? ' — Invoice #' + extra.invoice : ''} — ${s.orderNumber} · PC Tires`,
     title: st.due > 0 ? 'Payment received' : 'Paid invoice',
@@ -428,6 +461,8 @@ async function actOrder(env, c, auth) {
       pays: st.pays.map((p) => ({ label: p.label, amount: p.amount, at: p.at })),
       due: st.due,
       debitOnly: !!s.debitOnly,
+      installTotal: s.installTotal || 0,
+      changes: s.changes || [],
     },
   });
 }
@@ -473,8 +508,17 @@ async function actCharge(env, c, auth, body) {
     const emailErr = await applyReceiptEmail(env, c, st, body.email);
     if (emailErr) return json({ error: emailErr }, 400);
     const s = st.snap;
+    // Owner can send PART of the balance (customer pays some by card, rest cash).
+    let charge = st.due;
+    if (body.amount !== undefined && body.amount !== null && body.amount !== '') {
+      if (!auth.owner) return json({ error: 'Log in below (owner password) to take part of the balance.', needLogin: true }, 401);
+      const part = r2(body.amount);
+      if (!(part >= 1)) return json({ error: 'Enter at least $1.00 for the card.' }, 400);
+      if (part > st.due + 0.001) return json({ error: 'That is more than the ' + money(st.due) + ' still owing on this order.' }, 400);
+      charge = part;
+    }
     const out = await startOnReader(env, c, {
-      amount: Math.round(st.due * 100),
+      amount: Math.round(charge * 100),
       currency: 'cad',
       payment_method_types: s.debitOnly ? ['interac_present'] : ['card_present', 'interac_present'],
       capture_method: 'automatic',
@@ -659,8 +703,142 @@ async function actRefundStatus(env, c, auth, body) {
   return json({ state: 'idle' });
 }
 
+// ─── Change an order at the counter (owner) ──────────────────────────────────
+// "No install, his buddy is putting them on" / a price agreed at the counter.
+// The order keeps its invoice number; the amounts change on the reader, on the
+// website's invoice record (the books read that) and on every later receipt.
+// It never drops below what has already been paid (that would need a refund).
+async function actChangeOrder(env, c, auth, body) {
+  if (!auth.owner) return json({ error: 'Log in below (owner password) to change an order.', needLogin: true }, 401);
+  if (!auth.order) return json({ error: 'Open the order from its email link first.' }, 400);
+  await reconcilePending(env, c, auth.order);
+  const st = await loadOrder(env, c, auth.order);
+  if (!st) return json({ error: 'Order not found.' }, 404);
+  const s = st.snap;
+  const change = clean(body.change, 20);
+  const reason = clean(body.reason, 120);
+  const extras = (s.extraLines || []).reduce((t, x) => t + Number(x.amount || 0), 0);
+  const basePre = r2((s.subtotal || 0) + (s.installTotal || 0) + (s.addonTotal || 0) - (s.discount || 0) + extras);
+  const oldPre = r2(basePre + (s.priceAdjust || 0));
+  const rate = oldPre > 0 && s.tax > 0 ? s.tax / oldPre : 0.13;
+  let what = '';
+  if (change === 'no_install') {
+    if (!(s.installTotal > 0)) return json({ error: 'There is no installation on this order.' }, 400);
+    s.installRemoved = s.installTotal;
+    s.installTotal = 0;
+    what = 'install removed (' + money(s.installRemoved) + ')';
+  } else if (change === 'price') {
+    const pre = r2(body.preTax);
+    if (!(pre >= 1)) return json({ error: 'Enter the new price before tax.' }, 400);
+    if (!reason) return json({ error: 'Add a short reason (it goes on the record).' }, 400);
+    s.priceAdjust = r2(pre - basePre);
+    s.priceReason = reason;
+    what = 'price before tax ' + money(oldPre) + ' → ' + money(pre);
+  } else if (change === 'charge' || change === 'discount') {
+    // Added at the counter: a TPMS sensor, valve stems... (charge) or money off,
+    // e.g. a lug nut broken on the job (discount). Each is its own invoice line.
+    const amt = r2(body.amount);
+    const desc = clean(body.desc, 80);
+    if (!desc) return json({ error: change === 'charge' ? 'Say what was added (e.g. TPMS sensor).' : 'Say why (e.g. broke a lug nut).' }, 400);
+    if (!(amt >= 0.01) || amt > 5000) return json({ error: 'Enter the amount before tax.' }, 400);
+    const signed = change === 'charge' ? amt : -amt;
+    s.extraLines = (s.extraLines || []).concat([{ label: (change === 'discount' ? 'Price adjusted down — ' : 'Added — ') + desc, amount: signed, at: new Date().toISOString() }]);
+    what = 'price ' + (change === 'charge' ? 'up ' : 'down ') + money(Math.abs(signed)) + ' before tax: ' + desc;
+  } else {
+    return json({ error: 'Choose what to change.' }, 400);
+  }
+  // basePre was worked out before the install was taken off.
+  const preNow = change === 'no_install' ? r2(oldPre - s.installRemoved)
+    : change === 'price' ? r2(basePre + s.priceAdjust)
+    : r2(oldPre + s.extraLines[s.extraLines.length - 1].amount);
+  const tax = r2(preNow * rate);
+  const total = r2(preNow + tax);
+  const paidSoFar = r2((s.priorPaid || 0) + st.paidHere);
+  if (total + 0.005 < paidSoFar) {
+    return json({ error: 'Already paid ' + money(paidSoFar) + ', more than the new total ' + money(total) + '. Not changed.' }, 409);
+  }
+  const oldTotal = s.total;
+  s.tax = tax; s.total = total; s.due = r2(total - (s.priorPaid || 0));
+  s.changes = (s.changes || []).concat([{ at: new Date().toISOString(), what, reason, oldTotal, newTotal: total }]);
+  await kvPut(env, 'rd:order:' + s.orderNumber, JSON.stringify(s), 365 * 24 * 3600);
+  if (c.live) {
+    const inv = await ensureOrderInvoice(env, c, await loadOrder(env, c, s.orderNumber, { noBooks: true }));
+    if (inv) await updateInvoiceAmounts(env, 'order:' + s.orderNumber, {
+      preTax: preNow, tax, total,
+      note: 'Changed at the counter ' + new Date().toISOString().slice(0, 10) + ': ' + what + (reason ? ' — ' + reason : '') + '; total ' + money(oldTotal) + ' → ' + money(total),
+    });
+  }
+  const after = await loadOrder(env, c, s.orderNumber);
+  return json({ state: 'changed', what, oldTotal, total, due: after.due });
+}
+
+// ─── Link a walk-in card payment to an order (owner) ──────────────────────────
+// A card payment that was charged on the reader as a walk-in, but is really part
+// of an order (Tikesha Brown, Dec 7: $211.69 Visa as walk-in #5056 for order
+// PCT-QKX7WV), is added to the order's running balance so the order closes.
+// Nothing is charged, no receipt is sent, and the website's invoice records are
+// left as they are (the books already fold the walk-in into the order).
+async function actLinkPayment(env, c, auth, body) {
+  if (!auth.owner) return json({ error: 'Log in first.', needLogin: true }, 401);
+  const order = clean(body.order, 40);
+  const piId = clean(body.pi, 80);
+  if (!/^PCT-[A-Z0-9]{4,12}$/.test(order)) return json({ error: 'Order number looks wrong.' }, 400);
+  if (!/^pi_[A-Za-z0-9]+$/.test(piId)) return json({ error: 'Payment id looks wrong.' }, 400);
+  const before = await loadOrder(env, c, order);
+  if (!before) return json({ error: 'Order not found.' }, 404);
+  if (before.pays.find((p) => p.id === piId)) return json({ state: 'already', due: before.due });
+  const pi = await stripe(c, 'GET', 'payment_intents/' + piId, { expand: ['latest_charge'] });
+  if (!piAllowed(pi, auth)) return json({ error: 'Not a reader payment.' }, 403);
+  if (pi.status !== 'succeeded') return json({ error: 'That payment did not go through.' }, 400);
+  const ch = pi.latest_charge || {};
+  const amount = r2(((pi.amount_received || 0) - (ch.amount_refunded || 0)) / 100);
+  if (!(amount > 0)) return json({ error: 'Nothing left on that payment.' }, 400);
+  await upsertPay(env, c, order, {
+    id: pi.id, amount, label: methodLabel(ch) + ' (charged as a walk-in)',
+    at: new Date((pi.created || 0) * 1000).toISOString(),
+  });
+  const st = await loadOrder(env, c, order);
+  return json({ state: 'linked', amount, due: st.due, paid: st.paidHere });
+}
+
 // ─── Paid another way (e-transfer / cash) ─────────────────────────────────────
 // No reader involved. Owner login required (it marks money as received).
+// The receipt for a payment the books matched to an order (an e-transfer that reached the bank with nobody at
+// the reader: Darren Hogan #5067, Dec 19). In AI Bookkeeper someone answers "is this the e-transfer for that
+// order?" with "Yes, email the receipt"; the books then write a row in receipt_requests and call this.
+// No sign-in here on purpose: only the books can write to this database, so the row is the permission, the
+// payment must be on the order's invoice, and the receipt goes only to the order's own address (or the one the
+// books saved with the request). Sent once per payment.
+async function actBooksReceipt(env, c, body) {
+  if (!c.live || !env.INVOICE_DB) return json({ error: 'Not available.' }, 400);
+  const id = clean(body.id, 90);
+  if (!/^books:[A-Za-z0-9:_|.-]{1,80}$/.test(id)) return json({ error: 'Invalid request.' }, 400);
+  let req = null, pay = null, inv = null;
+  try {
+    req = await env.INVOICE_DB.prepare('SELECT payment_id, email, sent_at, sent_to FROM receipt_requests WHERE payment_id = ?1').bind(id).first();
+    if (!req) return json({ error: 'No receipt was asked for.' }, 404);
+    if (req.sent_at) return json({ sent: true, to: req.sent_to, already: true });
+    pay = await env.INVOICE_DB.prepare('SELECT invoice_seq, at, amount FROM payments WHERE id = ?1').bind(id).first();
+    if (pay) inv = await env.INVOICE_DB.prepare("SELECT seq, order_number, status FROM invoices WHERE seq = ?1 AND kind = 'order'").bind(pay.invoice_seq).first();
+  } catch (e) { console.error('books_receipt lookup', e); return json({ error: 'No receipt was asked for.' }, 404); }
+  if (!pay) return json({ error: 'That payment is not on the order any more.' }, 409);
+  if (!inv || !inv.order_number || /^void/i.test(inv.status || '')) return json({ error: 'That payment is not on a website order.' }, 409);
+  const st = await loadOrder(env, c, inv.order_number);
+  if (!st) return json({ error: 'Order ' + inv.order_number + ' was not found on the reader.' }, 404);
+  if (!st.pays.some((p) => p.id === id)) return json({ error: 'That payment is not on the order any more.' }, 409);
+  if (req.email) {
+    const emailErr = await applyReceiptEmail(env, c, st, req.email);
+    if (emailErr) return json({ error: emailErr }, 400);
+  }
+  if (!EMAIL_RE.test(String(st.snap.customerEmail || ''))) return json({ error: 'There is no email address on this order.', noEmail: true }, 400);
+  const invoice = await ensureOrderInvoice(env, c, st);
+  const receipt = await sendReceipt(env, c, { id }, orderReceipt(st, { invoice, when: pay.at ? new Date(pay.at) : new Date() }));
+  if (!receipt.sent && !receipt.already) return json({ error: 'The receipt email could not be sent. Try again.' }, 502);
+  const to = receipt.to || st.snap.customerEmail;
+  await env.INVOICE_DB.prepare('UPDATE receipt_requests SET sent_at = ?2, sent_to = ?3 WHERE payment_id = ?1').bind(id, new Date().toISOString(), to).run().catch(() => {});
+  return json({ sent: true, to, invoice, already: !!receipt.already });
+}
+
 // `rid` is a one-time id from the page, so a double tap records it once.
 async function actPaidOther(env, c, auth, body) {
   if (!auth.owner) return json({ error: 'Log in on this device to record an e-transfer or cash payment.', needLogin: true }, 401);
@@ -730,6 +908,7 @@ export async function onRequestPost(context) {
   }
 
   try {
+    if (action === 'books_receipt') return await actBooksReceipt(env, c, body);
     const auth = await authOf(body, env);
     switch (action) {
       case 'order': return await actOrder(env, c, auth);
@@ -741,6 +920,8 @@ export async function onRequestPost(context) {
       case 'refund': return await actRefund(env, c, auth, body);
       case 'refund_status': return await actRefundStatus(env, c, auth, body);
       case 'paid_other': return await actPaidOther(env, c, auth, body);
+      case 'link_payment': return await actLinkPayment(env, c, auth, body);
+      case 'change_order': return await actChangeOrder(env, c, auth, body);
       default: return json({ error: 'Unknown action.' }, 400);
     }
   } catch (e) {

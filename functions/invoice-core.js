@@ -62,6 +62,18 @@ export async function setInvoiceEmail(env, ref, email) {
   } catch (e) { return false; }
 }
 
+// Order changed at the counter (install dropped, price changed): the invoice keeps
+// its number; its amounts follow the change and the note says what changed.
+export async function updateInvoiceAmounts(env, ref, f) {
+  if (!env || !env.INVOICE_DB || !ref || !f) return false;
+  try {
+    await env.INVOICE_DB.prepare(
+      "UPDATE invoices SET pre_tax = ?2, tax = ?3, total = ?4, note = CASE WHEN note IS NULL OR note = '' THEN ?5 ELSE note || ' | ' || ?5 END WHERE ref = ?1"
+    ).bind(String(ref), Number(f.preTax), Number(f.tax), Number(f.total), String(f.note || '').slice(0, 400)).run();
+    return true;
+  } catch (e) { console.error('updateInvoiceAmounts', e); return false; }
+}
+
 export async function findInvoice(env, ref) {
   if (!env || !env.INVOICE_DB || !ref) return null;
   try {

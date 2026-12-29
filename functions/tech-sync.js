@@ -105,6 +105,102 @@ function normTorqueKey({ make, model, year }) {
   return `${TORQUE_PREFIX}${m}:${mo}:${y}`;
 }
 
+// ── VIN SCANS → THE BOOKS ──────────────────────────────────────────────────
+// Every scan is also written to the invoice database (D1 "pctires-invoices", INVOICE_DB), table vin_scans, one
+// row per vehicle per day like the KV log. AI Bookkeeper reads that database already, so it can put the vehicle
+// on the customer's card (same day as the install / payment, same tire size) with nothing extra to tap here.
+// Never throws: the bay must not notice if the database is away.
+const VIN_SCANS_SQL = `CREATE TABLE IF NOT EXISTS vin_scans (scan_date TEXT NOT NULL, vin TEXT NOT NULL, year INTEGER, make TEXT, model TEXT,
+  trim TEXT, size TEXT, size_source TEXT, ts INTEGER, invoice_seq INTEGER, pick TEXT, PRIMARY KEY (scan_date, vin))`;
+const VIN_SCAN_UPSERT = `INSERT INTO vin_scans (scan_date, vin, year, make, model, trim, size, size_source, ts) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+  ON CONFLICT(scan_date, vin) DO UPDATE SET year = excluded.year, make = excluded.make, model = excluded.model, trim = excluded.trim,
+  size = excluded.size, size_source = excluded.size_source`;
+const vinScanBind = (db, date, r) => db.prepare(VIN_SCAN_UPSERT).bind(date, String(r.vin || '').slice(0, 40), Number(r.year) || null,
+  String(r.make || '').slice(0, 60), String(r.model || '').slice(0, 80), String(r.trim || '').slice(0, 80), r.size || null, r.sizeSource || null, Number(r.ts) || Date.now());
+
+async function vinScanToDb(env, date, rec) {
+  if (!env.INVOICE_DB || !rec || !rec.vin) return false;
+  try { await vinScanBind(env.INVOICE_DB, date, rec).run(); return true; }
+  catch (e) {
+    try { await env.INVOICE_DB.prepare(VIN_SCANS_SQL).run(); await vinScanBind(env.INVOICE_DB, date, rec).run(); return true; }
+    catch (e2) { console.log('vin_scans write failed', e2 && e2.message); return false; }
+  }
+}
+
+// ── WHOSE CAR IS THIS? ─────────────────────────────────────────────────────
+// After a scan the phone asks which order the vehicle is for (Caleb, Dec 19 2026: matching by day and tire size
+// alone was right about one time in four). The list is the website's own invoices: orders from the last 45 days
+// that no other vehicle has been put on, and today's counter invoices. The size on the order that matches the
+// vehicle's size goes first. The answer is kept on the scan's row (invoice_seq, pick) for the books to read.
+const sizeKey = (raw) => String(raw || '').toUpperCase().replace(/\s+/g, '').replace(/^(P|LT|C|ST)(?=\d)/, '');
+function sizesIn(text) {
+  const out = new Set();
+  for (const m of String(text || '').toUpperCase().matchAll(/(?:P|LT|ST)?\s?(\d{3})\s?\/\s?(\d{2})\s?Z?R\s?(\d{2}(?:\.5)?)/g)) out.add(m[1] + '/' + m[2] + 'R' + m[3]);
+  return out;
+}
+// "4x Bridgestone UltraWeather 2554520, P255/45R20 XL" → "4x Bridgestone UltraWeather P255/45R20 XL"
+const tidyWhat = (d) => String(d || '').replace(/\s\d{6,8}(?:\.\d)?,\s/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+
+async function scanOrders(env, vin, size, today) {
+  const db = env.INVOICE_DB;
+  if (!db) return { ok: true, orders: [], picked: null, off: true };
+  let mine = null, rows = [];
+  try { mine = await db.prepare('SELECT invoice_seq, pick FROM vin_scans WHERE scan_date = ?1 AND vin = ?2').bind(today, vin).first(); } catch (e) { mine = null; }
+  const since = new Date(Date.now() - 45 * 864e5).toISOString();
+  rows = (await db.prepare(
+    `SELECT i.seq, i.kind, i.created_at, i.order_number, i.customer, i.description,
+       (SELECT s.vin FROM vin_scans s WHERE s.invoice_seq = i.seq LIMIT 1) AS on_vin
+     FROM invoices i WHERE i.status != 'void' AND i.kind IN ('order', 'walkin') AND i.created_at >= ?1 ORDER BY i.seq DESC LIMIT 120`).bind(since).all()).results || [];
+  const want = sizeKey(size);
+  const orders = [];
+  for (const r of rows) {
+    if (r.on_vin && r.on_vin !== vin) continue;                              // another vehicle already has it
+    if (r.kind === 'walkin' && shopDate(Date.parse(r.created_at)) !== today) continue;   // counter invoices: today's only
+    const match = !!want && sizesIn(r.description).has(want);
+    orders.push({ seq: r.seq, kind: r.kind, date: shopDate(Date.parse(r.created_at)), name: String(r.customer || '').trim() || (r.kind === 'walkin' ? 'Walk-in' : 'No name'),
+      what: tidyWhat(r.description), match, mine: !!(mine && mine.invoice_seq === r.seq) });
+  }
+  orders.sort((a, b) => (b.mine - a.mine) || (b.match - a.match) || (b.seq - a.seq));
+  return { ok: true, orders: orders.slice(0, 25), picked: mine ? { seq: mine.invoice_seq || null, pick: mine.pick || null } : null };
+}
+
+async function scanPick(env, vin, today, choice) {
+  const db = env.INVOICE_DB;
+  if (!db) return { ok: false, error: 'The invoice database is not connected.' };
+  let seq = null, pick = null;
+  if (choice === 'walkin') pick = 'walkin';
+  else if (choice === 'clear') pick = null;
+  else {
+    seq = parseInt(choice, 10);
+    if (!(seq > 0)) return { ok: false, error: 'Which order?' };
+    const inv = await db.prepare(`SELECT seq FROM invoices WHERE seq = ?1 AND status != 'void'`).bind(seq).first();
+    if (!inv) return { ok: false, error: 'That invoice is not there any more.' };
+    pick = 'order';
+  }
+  // The scan's own row may not be written yet (it is saved after the bay gets its answer), so this makes it if needed.
+  const run = () => db.prepare(`INSERT INTO vin_scans (scan_date, vin, ts, invoice_seq, pick) VALUES (?1, ?2, ?3, ?4, ?5)
+    ON CONFLICT(scan_date, vin) DO UPDATE SET invoice_seq = excluded.invoice_seq, pick = excluded.pick`).bind(today, vin, Date.now(), seq, pick).run();
+  try { await run(); } catch (e) { await db.prepare(VIN_SCANS_SQL).run(); await run(); }
+  return { ok: true, seq, pick };
+}
+
+// One-time copy of the scans already in the KV log. Answers with a count only, so it needs no sign-in; after the
+// first full copy it does nothing.
+const VINLOG_COPIED_KEY = 'flag:vinlog-in-db';
+async function copyVinLogToDb(env) {
+  if (!env.INVOICE_DB) return { ok: false, error: 'INVOICE_DB not bound' };
+  if (await env.TECH_KV.get(VINLOG_COPIED_KEY)) return { ok: true, done: true };
+  const { rows, truncated } = await listVinLog(env);
+  await env.INVOICE_DB.prepare(VIN_SCANS_SQL).run();
+  let copied = 0;
+  for (let i = 0; i < rows.length; i += 40) {
+    const part = rows.slice(i, i + 40).filter(r => r.vin && r.date);
+    if (part.length) { await env.INVOICE_DB.batch(part.map(r => vinScanBind(env.INVOICE_DB, r.date, r))); copied += part.length; }
+  }
+  if (!truncated) await env.TECH_KV.put(VINLOG_COPIED_KEY, new Date().toISOString());
+  return { ok: true, copied, truncated };
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -120,6 +216,11 @@ export async function onRequestPost(context) {
   }
 
   const action = body.action;
+
+  if (action === 'vinLogToDb') {
+    try { return json(await copyVinLogToDb(env)); }
+    catch (err) { return json({ ok: false, error: err.message }, 500); }
+  }
 
   // Fail closed. tech.html attaches the token to every /tech-sync call.
   if (!techTokenOk(bearerFrom(request, body), env)) {
@@ -386,7 +487,23 @@ export async function onRequestPost(context) {
         // The entry rides in KV metadata as well as the value, so sizeReport can
         // read everything from list() alone -- no get() per scan.
         await env.TECH_KV.put(key, JSON.stringify(rec), { metadata: rec });
+        // Same scan to the books' database, after the answer has gone back to the bay
+        const copy = vinScanToDb(env, shopDate(now), rec);
+        if (context.waitUntil) context.waitUntil(copy); else await copy;
         return json({ ok: true, entry: rec });
+      }
+
+      // Which order is this vehicle for? The list to tap, and the tap.
+      case 'scanOrders': {
+        const vin = String(body.vin || '').toUpperCase().trim();
+        if (!vin) return json({ ok: false, error: 'Missing vin' }, 400);
+        return json(await scanOrders(env, vin, body.size, shopDate(Date.now())));
+      }
+      case 'scanPick': {
+        const vin = String(body.vin || '').toUpperCase().trim();
+        if (!vin) return json({ ok: false, error: 'Missing vin' }, 400);
+        const r = await scanPick(env, vin, shopDate(Date.now()), String(body.choice == null ? '' : body.choice));
+        return json(r, r.ok ? 200 : 400);
       }
 
       // Raw log, newest first. `limit` caps the rows returned.

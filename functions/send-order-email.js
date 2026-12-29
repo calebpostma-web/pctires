@@ -1,14 +1,13 @@
 /**
  * Cloudflare Pages Function: /functions/send-order-email.js
  *
- * CLIENT-SIDE ("backup") order path. Called by the browser from finishOrder()
- * immediately after an inline CARD payment succeeds. Places the TDG order and
- * sends the confirmation + internal emails.
+ * Called by the browser from finishOrder() after checkout.
  *
- * As of the Affirm build this is a thin wrapper around order-core.processOrder(),
- * which is ALSO called by stripe-webhook.js (the durable path). Durable KV dedup
- * (keyed by paymentIntentId) guarantees the order is placed exactly once no matter
- * which path fires first — so keeping this backup can never double-place.
+ * Since Dec 8 2026 it only PLACES owner no-charge orders (e-transfer / cash /
+ * pay at pickup, signed owner token). Card orders are placed by the Stripe
+ * webhook alone (stripe-webhook.js): running both raced, and about half of card
+ * orders sent every email twice. For a card order this only checks the payment
+ * succeeded and that the webhook has the order stashed in KV, then returns.
  *
  * Affirm orders never hit this endpoint (the customer is redirected away before
  * finishOrder runs) — they are placed by the webhook.
@@ -85,6 +84,21 @@ export async function onRequest(context) {
     }
   }
   // ──────────────────────────────────────────────────────────────────────────
+
+  // ── CARD / AFFIRM: the Stripe webhook is the ONLY path that places the order ──
+  // (Caleb, Dec 8 2026). When both this call and the webhook ran, about half of card
+  // orders sent every email twice. Here we only make sure the webhook has the order
+  // to place (create-pi stashes it; if that stash failed, this fills it in), then
+  // answer the browser. Stripe retries the webhook until it succeeds. The
+  // aibookkeeper.ca Worker emails the shop if a paid order isn't placed in 15 min.
+  // No KV binding at all = the webhook can't work, so fall back to placing it here.
+  if (piId && env.ORDERS_KV) {
+    try {
+      const have = await env.ORDERS_KV.get('order:' + piId);
+      if (!have) await env.ORDERS_KV.put('order:' + piId, JSON.stringify({ ...order, paymentIntentId: piId }), { expirationTtl: 86400 });
+    } catch (e) { console.error('Order stash check failed for', piId, e); }
+    return new Response(JSON.stringify({ success: true, orderNumber: order.orderNumber, queued: true, via: 'stripe-webhook' }), { status: 200, headers: CORS });
+  }
 
   try {
     const result = await processOrder(order, env);
