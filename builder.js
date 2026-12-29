@@ -419,7 +419,7 @@
     '#pcbOpen{position:fixed;left:24px;bottom:92px;z-index:9990;min-height:44px;padding:0 14px;background:#f5c518;color:#080808;border:none;border-radius:3px;font:700 14px Barlow,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.5)}' +
     // Beside the site on a wide screen: the page and everything pinned to the screen give up the panel's width.
     '@media (min-width:' + DOCK_MIN + 'px){html.pcb-dock body{margin-right:' + W + 'px}html.pcb-dock nav,html.pcb-dock .trust-bar,html.pcb-dock .promo-bar,html.pcb-dock .rebate-ticker,html.pcb-dock .cookie-banner,html.pcb-dock .mobile-menu,html.pcb-dock .overlay,html.pcb-dock .sg-overlay,html.pcb-dock .td-overlay,html.pcb-dock .member-modal-overlay,html.pcb-dock .vin-scan-overlay{right:' + W + 'px!important}html.pcb-dock .toast{right:' + (W + 24) + 'px!important}html.pcb-dock nav{padding:0 14px}html.pcb-dock nav .phone-link{display:none}html.pcb-dock #pcbOpen{display:none}}' +
-    '@media (max-width:' + (DOCK_MIN - 1) + 'px){#pcb{width:100%;border-left:none}html.pcb-dock{overflow:hidden}html.pcb-dock #pcbOpen{display:none}}';
+    '@media (max-width:' + (DOCK_MIN - 1) + 'px){#pcb{width:100%;border-left:none}#pcb .bar b{white-space:nowrap}#pcb .bar .btn{padding:0 10px;font-size:14px}html.pcb-dock{overflow:hidden}html.pcb-dock #pcbOpen{display:none}}';
 
   function chip(label, on, act, val, cls) { return '<button class="chip' + (on ? ' on' : '') + (cls ? ' ' + cls : '') + '" data-act="' + act + '" data-val="' + esc(val) + '">' + label + '</button>'; }
   function field(label, key, val, ph) { return '<label>' + esc(label) + '<input type="text" data-key="' + key + '" value="' + esc(val) + '" placeholder="' + esc(ph || '') + '" autocomplete="off" autocapitalize="characters"></label>'; }
