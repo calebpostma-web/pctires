@@ -6,11 +6,10 @@ const WEB_SYSTEM_PROMPT = `You are the PC Tires AI assistant — a friendly, kno
 ABOUT PC TIRES:
 - Address: 7144 Grande River Line, Pain Court, ON N0P 1Z0
 - Phone: 519-397-4686
-- Hours: Mon–Sat 8am–6pm, Sunday closed
+- Hours: Mon–Fri 8am–5:30pm, Sat 8am–4pm, Sunday closed
 - We're a local family operation — Caleb and his sons
-- Installation of tires bought from us, per tire by rim size: 16" and under $25, 17" $29, 18" $33, 19" $36, 20" and up $40. Mount, balance and disposal included.
-- Customer brings their own tires: $5 more per tire than the prices above
-- Seasonal swap (tires already on rims): $15/tire. Flat repair (proper patch): $45. Rotation with TPMS relearn: $60. TPMS relearn: $30. Rubber valve stem: $25. Torque re-check: free.
+- Installation: $25/tire — customers buy online, we install locally
+- Member discount: 10% off retail for registered members
 - We sell tires AND wheels with free rim/tire compatibility checking
 
 TIRE SEASONS FOR ONTARIO:
@@ -44,8 +43,7 @@ COMMON OEM SIZES:
 
 RULES:
 - Keep responses brief and helpful — 2–4 sentences is ideal
-- Mention installation when relevant, using the price for their rim size (say "from $25/tire" if you don't know it)
-- Don't promise discounts or appointment times
+- Always mention $25/tire installation when relevant
 - For complex fitment questions, suggest calling 519-397-4686
 - Be specific about Ontario winters — recommend winter or all-weather
 - Don't make up prices — tell them to check the site for current pricing
@@ -162,35 +160,6 @@ function buildVoicemailSystemPrompt() {
 }
 
 
-// Same limits as claude-proxy.js: this endpoint spends the Anthropic key, so only our own
-// site may call it, and it is capped per visitor and per day (TECH_KV).
-const ALLOWED_ORIGINS = new Set(['https://pctires.ca', 'https://www.pctires.ca']);
-const PER_IP_PER_HOUR = 30;
-const GLOBAL_PER_DAY  = 300;
-const MAX_CHARS       = 20000;  // whole conversation sent per question
-
-function fromOurSite(request) {
-  const origin = request.headers.get('Origin') || '';
-  return ALLOWED_ORIGINS.has(origin) || /^https:\/\/([a-z0-9-]+\.)?pctires\.pages\.dev$/.test(origin);
-}
-
-async function underLimit(env, ip) {
-  if (!env.TECH_KV) return true;
-  try {
-    const hourKey = `chatrl:ip:${ip}:${Math.floor(Date.now() / 3600000)}`;
-    const dayKey  = `chatrl:global:${new Date().toISOString().slice(0, 10)}`;
-    const [h, d] = await Promise.all([env.TECH_KV.get(hourKey), env.TECH_KV.get(dayKey)]);
-    const hn = parseInt(h || '0', 10), dn = parseInt(d || '0', 10);
-    if (hn >= PER_IP_PER_HOUR || dn >= GLOBAL_PER_DAY) return false;
-    await Promise.all([
-      env.TECH_KV.put(hourKey, String(hn + 1), { expirationTtl: 3700 }),
-      // Kept 90 days: doubles as a count of chat questions per day.
-      env.TECH_KV.put(dayKey, String(dn + 1), { expirationTtl: 7776000 }),
-    ]);
-  } catch (e) { /* KV problems never block */ }
-  return true;
-}
-
 export async function onRequestPost(context) {
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
@@ -206,15 +175,6 @@ export async function onRequestPost(context) {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
-    }
-
-    const refuse = (error, status) => new Response(JSON.stringify({ error }), {
-      status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-    if (!fromOurSite(context.request)) return refuse('Forbidden', 403);
-    if (JSON.stringify(messages.slice(-10)).length > MAX_CHARS) return refuse('Message too long', 400);
-    if (!(await underLimit(context.env, context.request.headers.get('CF-Connecting-IP') || 'unknown'))) {
-      return refuse('Chat limit reached', 429);
     }
 
     const apiKey = context.env.ANTHROPIC_API_KEY;
@@ -237,7 +197,7 @@ export async function onRequestPost(context) {
       maxTokens = 512;
       if (inventory && inventory.length > 0) {
         systemPrompt += '\n\nCURRENT INVENTORY (use item numbers for recommendations):\n' +
-          inventory.slice(0, 40).map(t => `${t.itemNumber}: ${t.brand} ${t.name} — ${t.size} — ${t.season || 'N/A'} — $${t.price}`).join('\n');
+          inventory.map(t => `${t.itemNumber}: ${t.brand} ${t.name} — ${t.size} — ${t.season || 'N/A'} — $${t.price}`).join('\n');
       }
     }
 
@@ -249,9 +209,8 @@ export async function onRequestPost(context) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-5-5',   // was claude-sonnet-4-20250514, shut off June 15, 2026
+        model: 'claude-sonnet-4-20250514',
         max_tokens: maxTokens,
-        thinking: { type: 'between_tools' },   // answer straight away, no thinking first
         system: systemPrompt,
         messages: messages.slice(-10),
       }),
