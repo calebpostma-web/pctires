@@ -115,7 +115,7 @@ function clean(p, searched, seen) {
     tpms: /indirect/.test(tp) ? 'indirect' : /direct/.test(tp) ? 'direct' : '',
     trims,
     fits: fits && (fits.diaMin || fits.widthMin || fits.offsetMin != null) ? fits : null,
-    notes: str(p.notes, 400),
+    notes: str(p.notes, 700),
     sources,
     searched,
     at: new Date().toISOString().slice(0, 10),
