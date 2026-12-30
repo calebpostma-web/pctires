@@ -98,9 +98,44 @@
   }
   function rememberFit() {
     if (!S.veh.make || !S.veh.model || !S.fit.bolt) return;
-    var m = mem(); m[vehKey()] = { bolt: S.fit.bolt, bore: S.fit.bore, facW: S.fit.facW, facOff: S.fit.facOff, ok: !!S.fit.ok, at: new Date().toISOString().slice(0, 10) };
+    var m = mem(), k = vehKey(); m[k] = { bolt: S.fit.bolt, bore: S.fit.bore, facW: S.fit.facW, facOff: S.fit.facOff, ok: !!S.fit.ok, ts: Date.now() };
     try { localStorage.setItem(MEM, JSON.stringify(m)); } catch (e) {}
     if (S.fit.src !== 'table' || S.fit.ok) S.fit.src = 'saved';
+    putFitSoon(k);
+  }
+
+  // ── Fitment shared between devices ──────────────────────────────
+  // Saved in this browser first, then copied to the site so the phone and the computer agree.
+  var putTimers = {};
+  function fitApi(body) {
+    body.ownerToken = window._ownerToken || '';
+    return fetch(API + '/builder-fitment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+  function putFitSoon(k) {
+    if (!window._ownerToken) return;
+    clearTimeout(putTimers[k]);
+    putTimers[k] = setTimeout(function () { var f = mem()[k]; if (f && f.bolt) fitApi({ action: 'put', key: k, fit: f }).catch(function () {}); }, 1500);
+  }
+  // Two copies of one vehicle: the newer one wins field by field, and a blank never wipes out a value.
+  function mergeFit(a, b) {
+    var n = (a.ts || 0) >= (b.ts || 0) ? a : b, o = n === a ? b : a;
+    return { bolt: n.bolt || o.bolt || '', bore: n.bore || o.bore || '', facW: n.facW || o.facW || '', facOff: n.facOff || o.facOff || '', ok: !!(n.ok || (o.ok && (o.bolt || '') === (n.bolt || o.bolt || ''))), ts: Math.max(n.ts || 0, o.ts || 0) };
+  }
+  function sameFit(a, b) { return a && b && a.bolt === b.bolt && a.bore === b.bore && a.facW === b.facW && a.facOff === b.facOff && !!a.ok === !!b.ok; }
+  async function syncFit() {
+    if (!window._ownerToken) return;
+    try {
+      var j = await fitApi({ action: 'all' }); if (!j || !j.ok) return;
+      var server = j.fits || {}, m = mem(), cur = vehKey(), before = JSON.stringify(m[cur] || null);
+      Object.keys(server).forEach(function (k) { m[k] = m[k] ? mergeFit(m[k], server[k]) : server[k]; });
+      Object.keys(m).forEach(function (k) {
+        if (!m[k] || !m[k].bolt || sameFit(m[k], server[k])) return;
+        if (!m[k].ts) m[k].ts = Date.now();
+        fitApi({ action: 'put', key: k, fit: m[k] }).catch(function () {});
+      });
+      try { localStorage.setItem(MEM, JSON.stringify(m)); } catch (e) {}
+      if (JSON.stringify(m[cur] || null) !== before && S.veh.model) { lookupFit(); save(); render(); refreshSite(); }
+    } catch (e) {}
   }
   function lugCount() { var m = String(S.fit.bolt || '').match(/^\s*(\d+)\s*x/i); var n = m ? +m[1] : 0; return (n >= 3 && n <= 10) ? n : 5; }
   function normBp(s) { return String(s || '').replace(/[×xX]/g, 'x').replace(/\s/g, '').toLowerCase(); }
@@ -639,6 +674,7 @@
     try { localStorage.setItem('pc_builder_open', '1'); } catch (e) {}
     hookSite(); render();
     if (R.scans === null) loadScans();
+    syncFit();
     if (!followCartWheel() && S.dia && parseSize(S.sticker) && !R.sizes) loadSizes();
     clearInterval(watch);
     watch = setInterval(function () { if (!document.getElementById('pcb')) return clearInterval(watch); if (cartSig() !== R.cartSig) { if (!followCartWheel()) render(); } }, 800);
