@@ -84,16 +84,49 @@
   }
 
   // ── Fitment: remembered per vehicle, else the site's own table ──
+  // The site's own tables are keyed "Make Model". Match loosely so typing or a VIN decode both find the row.
+  function tableKey(tbl) {
+    try { var want = (S.veh.make + ' ' + S.veh.model).toLowerCase().replace(/[^a-z0-9]/g, ''); if (!want) return null; return Object.keys(tbl).filter(function (k) { return k.toLowerCase().replace(/[^a-z0-9]/g, '') === want; })[0] || null; } catch (e) { return null; }
+  }
+  // Factory tire sizes the site lists for this model. By model only: not by year or trim.
+  function modelSizes() {
+    var out = [];
+    try { var k = tableKey(OEM_SIZES); if (k) out.push(OEM_SIZES[k]); } catch (e) {}
+    try { var a = tableKey(OEM_ALT_SIZES); (a ? OEM_ALT_SIZES[a] : []).forEach(function (z) { if (out.indexOf(z) < 0) out.push(z); }); } catch (e) {}
+    return out;
+  }
+  // Suggestions under the Make, Model and Trim boxes, from the site's vehicle list. Typing anything else still works.
+  function lists() {
+    var mk = [], md = [], tr = [];
+    try {
+      mk = Object.keys(VD).sort();
+      var low = function (v) { return String(v || '').trim().toLowerCase(); };
+      var mkKey = mk.filter(function (k) { return low(k) === low(S.veh.make); })[0];
+      if (mkKey) { md = Object.keys(VD[mkKey]).sort(); var mdKey = md.filter(function (k) { return low(k) === low(S.veh.model); })[0]; if (mdKey) tr = VD[mkKey][mdKey] || []; }
+    } catch (e) {}
+    [['pcbMakes', mk], ['pcbModels', md], ['pcbTrims', tr]].forEach(function (p) {
+      var el = document.getElementById(p[0]);
+      if (!el) { el = document.createElement('datalist'); el.id = p[0]; document.body.appendChild(el); }
+      var html = p[1].map(function (v) { return '<option value="' + esc(v) + '">'; }).join('');
+      if (el.getAttribute('data-h') !== String(html.length) + ':' + (p[1][0] || '')) { el.innerHTML = html; el.setAttribute('data-h', String(html.length) + ':' + (p[1][0] || '')); }
+    });
+  }
+  // "ford f-150" typed on a call becomes "Ford F-150" once it matches the site list.
+  function tidyVeh() {
+    try {
+      var low = function (v) { return String(v || '').trim().toLowerCase(); };
+      var mk = Object.keys(VD).filter(function (k) { return low(k) === low(S.veh.make); })[0];
+      if (!mk) return;
+      S.veh.make = mk;
+      var md = Object.keys(VD[mk]).filter(function (k) { return low(k) === low(S.veh.model); })[0];
+      if (md) S.veh.model = md;
+    } catch (e) {}
+  }
   function lookupFit() {
     var m = mem()[vehKey()];
     if (m) { S.fit = { bolt: m.bolt || '', bore: m.bore || '', facW: m.facW || '', facOff: m.facOff || '', src: 'saved', ok: !!m.ok }; return; }
     var t = null;
-    try {
-      if (typeof OEM_BOLT_PATTERNS !== 'undefined') {
-        var want = (S.veh.make + ' ' + S.veh.model).toLowerCase().replace(/[^a-z0-9]/g, '');
-        Object.keys(OEM_BOLT_PATTERNS).some(function (k) { if (k.toLowerCase().replace(/[^a-z0-9]/g, '') === want) { t = OEM_BOLT_PATTERNS[k]; return true; } return false; });
-      }
-    } catch (e) {}
+    try { var tk = tableKey(OEM_BOLT_PATTERNS); if (tk) t = OEM_BOLT_PATTERNS[tk]; } catch (e) {}
     S.fit = t ? { bolt: String(t.bolt || '').replace(/[×X]/g, 'x'), bore: t.bore || '', facW: '', facOff: '', src: 'table', ok: false } : { bolt: '', bore: '', facW: '', facOff: '', src: '', ok: false };
   }
   function rememberFit() {
@@ -159,11 +192,20 @@
   // Two sources. This browser keeps the last few vehicles worked on here, with their saved options.
   // The server list is every vehicle scanned in /tech, so a scan on the phone shows up on the computer.
   function drafts() { try { return JSON.parse(localStorage.getItem(REC) || '[]'); } catch (e) { return []; } }
-  function stash() {
+  // A vehicle is filed under its VIN. A phone-call vehicle with no VIN gets its own id, so two callers
+  // with the same year, make and model do not overwrite each other.
+  function curId(make) {
     var vin = String(S.vin || '').trim().toUpperCase();
-    if (vin.length !== 17 || !S.veh.model) return;
-    var list = drafts().filter(function (d) { return d.id !== vin; });
-    list.unshift({ id: vin, name: vehName(), at: Date.now(), s: S });
+    if (vin.length === 17) return vin;
+    if (!(S.veh.year && S.veh.make && S.veh.model)) return '';
+    if (!S.did && make) S.did = 'veh:' + Date.now().toString(36);
+    return S.did || '';
+  }
+  function stash() {
+    var id = curId(true);
+    if (!id || !S.veh.model) return;
+    var list = drafts().filter(function (d) { return d.id !== id && !(S.did && id !== S.did && d.id === S.did); });
+    list.unshift({ id: id, name: vehName(), at: Date.now(), s: S });
     try { localStorage.setItem(REC, JSON.stringify(list.slice(0, 8))); } catch (e) {}
   }
   async function loadScans() {
@@ -186,7 +228,8 @@
   }
   function recentList() {
     var seen = {}, out = [];
-    drafts().forEach(function (d) { if (d.id === String(S.vin || '').toUpperCase()) return; seen[d.id] = 1; var n = (d.s && d.s.options ? d.s.options.length : 0); out.push({ id: d.id, label: d.name, sub: n ? n + ' option' + (n === 1 ? '' : 's') + ' saved' : 'opened here' }); });
+    var mine = curId(false);
+    drafts().forEach(function (d) { if (d.id === mine) return; seen[d.id] = 1; var n = (d.s && d.s.options ? d.s.options.length : 0), who = d.s && d.s.cust && d.s.cust.name ? ' · ' + d.s.cust.name : ''; out.push({ id: d.id, label: d.name, sub: (n ? n + ' option' + (n === 1 ? '' : 's') + ' saved' : (d.id.indexOf('veh:') === 0 ? 'no VIN' : 'opened here')) + who }); });
     (R.scans || []).forEach(function (v) { if (seen[v.vin] || v.vin === String(S.vin || '').toUpperCase()) return; seen[v.vin] = 1; out.push({ id: v.vin, label: vehName({ year: v.year, make: cap(v.make), model: v.model, trim: '' }) || v.vin, sub: 'scanned ' + dayLabel(v.date) + (v.customer ? ' · ' + v.customer : '') }); });
     return out.slice(0, 10);
   }
@@ -200,7 +243,7 @@
       lookupFit();
       if (v.size) { S.sticker = v.size; S.sizeFrom = 'tech'; }
     }
-    R.sizes = null; R.err = ''; R.showing = ''; R.wheelSearch = R.tireSearch = false; save(); render(); refreshSite();
+    R.sizes = null; R.err = ''; R.showing = ''; R.autoFor = ''; R.wheelSearch = R.tireSearch = false; save(); render(); refreshSite();
     if (!S.veh.model && S.vin) decodeVin();
     else if (S.dia && parseSize(S.sticker)) loadSizes();
   }
@@ -268,7 +311,8 @@
     };
     if (typeof drawT === 'function') window.renderTires = function () { var r = drawT.apply(this, arguments); try { dropStrip(); noteTires(); } catch (e) {} return r; };
   }
-  function baseWheels() { return allWheels.filter(function (w) { if (!boltOk(w) || (S.dia && Math.round(Number(w.diameter)) !== S.dia) || (S.stockOnly && !(w.qtyAvailable >= 4))) return false; if (S.okOnly) { var p = place(w); if (hubNote(w).bad || (p && p.band === 'far')) return false; } return true; }); }
+  function baseWheels() { return allWheels.filter(function (w) { if (!boltOk(w) || (S.dia && Math.round(Number(w.diameter)) !== S.dia) || (S.stockOnly && !(w.qtyAvailable >= 4))) return false; var hn = hubNote(w); if (hn.bad || (S.directOnly && hn.rings)) return false; if (S.okOnly) { var p = place(w); if (p && p.band === 'far') return false; } return true; }); }
+  function tooSmall() { return allWheels.filter(function (w) { return boltOk(w) && (!S.dia || Math.round(Number(w.diameter)) === S.dia) && hubNote(w).bad; }).length; }
   function narrow() {
     var base = baseWheels(), ids = {};
     if (S.finish && !base.some(function (w) { return (w.finish || 'Other') === S.finish; })) S.finish = '';
@@ -313,13 +357,13 @@
     var names = Object.keys(fin).sort(function (a, b) { return fin[b] - fin[a]; });
     var sc = function (label, on, act, val) { return '<button type="button" class="chip' + (on ? ' active' : '') + '" data-pcb="' + act + '" data-val="' + esc(val) + '">' + esc(label) + '</button>'; };
     var fw = num(S.fit.facW), fo = num(S.fit.facOff);
-    el.innerHTML = '<div class="pcb-t">Fit check for ' + esc(vehName() || 'this vehicle') + ': ' + esc(S.fit.bolt) + (S.fit.bore ? ', hub ' + esc(S.fit.bore) + ' mm' : '') + (fw != null && fo != null ? ', factory wheel ' + fw + ' in wide at ' + sgn(fo) : '') + '. ' + (S.fit.ok ? '' : 'Bolt pattern and hub bore are not confirmed for this vehicle yet. ') + 'Cheapest first.</div>' +
-      '<div class="pcb-r">' + sc('Full set in stock', S.stockOnly, 'stock', '') + (fw != null && fo != null ? sc('Acceptable offset only', !!S.okOnly, 'okonly', '') : '') + sc('Any finish', !S.finish, 'finish', '') + names.map(function (f) { return sc(f + ' (' + fin[f] + ')', S.finish === f, 'finish', f); }).join('') + '</div>';
+    el.innerHTML = '<div class="pcb-t">Fit check for ' + esc(vehName() || 'this vehicle') + ': ' + esc(S.fit.bolt) + (S.fit.bore ? ', hub ' + esc(S.fit.bore) + ' mm' : '') + (fw != null && fo != null ? ', factory wheel ' + fw + ' in wide at ' + sgn(fo) : '') + '. ' + (S.fit.ok ? '' : 'Bolt pattern and hub bore are not confirmed for this vehicle yet. ') + (tooSmall() ? tooSmall() + ' not shown: bore smaller than the ' + esc(S.fit.bore) + ' mm hub. ' : '') + 'Cheapest first.</div>' +
+      '<div class="pcb-r">' + sc('Full set in stock', S.stockOnly, 'stock', '') + (num(S.fit.bore) ? sc('Direct hub fit only', !!S.directOnly, 'direct', '') : '') + (fw != null && fo != null ? sc('Acceptable offset only', !!S.okOnly, 'okonly', '') : '') + sc('Any finish', !S.finish, 'finish', '') + names.map(function (f) { return sc(f + ' (' + fin[f] + ')', S.finish === f, 'finish', f); }).join('') + '</div>';
   }
   function onStrip(e) {
     var b = e.target.closest && e.target.closest('[data-pcb]'); if (!b) return;
     var k = b.getAttribute('data-pcb');
-    if (k === 'stock') S.stockOnly = !S.stockOnly; else if (k === 'okonly') S.okOnly = !S.okOnly; else S.finish = b.getAttribute('data-val') || '';
+    if (k === 'stock') S.stockOnly = !S.stockOnly; else if (k === 'okonly') S.okOnly = !S.okOnly; else if (k === 'direct') S.directOnly = !S.directOnly; else S.finish = b.getAttribute('data-val') || '';
     save(); refreshSite();
   }
   // Redraw the catalogue so the notes follow a change to the vehicle or its fitment.
@@ -519,7 +563,7 @@
     '@media (max-width:' + (DOCK_MIN - 1) + 'px){#pcb{width:100%;border-left:none}#pcb .bar b{white-space:nowrap}#pcb .bar .btn{padding:0 10px;font-size:14px}html.pcb-dock{overflow:hidden}html.pcb-dock #pcbOpen{display:none}}';
 
   function chip(label, on, act, val, cls) { return '<button class="chip' + (on ? ' on' : '') + (cls ? ' ' + cls : '') + '" data-act="' + act + '" data-val="' + esc(val) + '">' + label + '</button>'; }
-  function field(label, key, val, ph) { return '<label>' + esc(label) + '<input type="text" data-key="' + key + '" value="' + esc(val) + '" placeholder="' + esc(ph || '') + '" autocomplete="off" autocapitalize="characters"></label>'; }
+  function field(label, key, val, ph, list) { return '<label>' + esc(label) + '<input type="text" data-key="' + key + '" value="' + esc(val) + '" placeholder="' + esc(ph || '') + '" autocomplete="off" autocapitalize="' + (list ? 'words' : 'characters') + '"' + (list ? ' list="' + list + '"' : '') + (key === 'veh.year' ? ' inputmode="numeric"' : '') + '></label>'; }
 
   function vRecent() {
     var list = recentList(); if (!list.length) return R.scans === null ? '<div class="m">Loading the vehicles scanned in /tech…</div>' : '';
@@ -598,6 +642,7 @@
   function render() {
     var el = document.getElementById('pcb'); if (!el) return;
     var keep = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('data-key'), pos = keep ? document.activeElement.selectionStart : null, top = el.scrollTop;
+    lists();
     var st = parseSize(S.sticker), on = parseSize(S.onNow);
     var src = S.fit.src === 'saved' ? 'Saved by you for this vehicle.' : S.fit.src === 'table' ? 'From the site table. Not checked for this year, so verify it once and it is remembered.' : 'Not in the site table. Enter it once and it is remembered.';
     var h = '<div class="bar"><b style="font-size:17px">Package builder</b><span class="row"><button class="btn" data-act="clear">New customer</button><button class="btn" data-act="close">' + (wide() ? 'Close' : 'Back to the site') + '</button></span></div><div class="body">';
@@ -605,11 +650,15 @@
     if (R.showing) h += '<div class="m">The site is showing: ' + esc(R.showing) + '.</div>';
     h += '<h2>1 · Vehicle</h2>' + vRecent();
     h += '<div class="row">' + field('VIN', 'vin', S.vin || '', '17 characters') + '<button class="btn" data-act="decode" style="align-self:flex-end">Decode</button></div>';
-    h += '<div class="row">' + field('Year', 'veh.year', S.veh.year) + field('Make', 'veh.make', S.veh.make) + field('Model', 'veh.model', S.veh.model) + field('Trim', 'veh.trim', S.veh.trim) + '</div>';
+    h += '<div class="row">' + field('Year', 'veh.year', S.veh.year) + field('Make', 'veh.make', S.veh.make, '', 'pcbMakes') + field('Model', 'veh.model', S.veh.model, '', 'pcbModels') + field('Trim', 'veh.trim', S.veh.trim, '', 'pcbTrims') + '</div>';
+    if (!S.vin && !S.veh.model) h += '<div class="m">No VIN? Type the year, make and model. Make and model suggest from the site list as you type.</div>';
     h += '<div class="row">' + field('Bolt pattern', 'fit.bolt', S.fit.bolt, 'not set') + field('Hub bore, mm', 'fit.bore', S.fit.bore, 'not set') + field('Factory rim width, in', 'fit.facW', S.fit.facW, 'not set') + field('Factory offset, mm', 'fit.facOff', S.fit.facOff, 'not set') + '</div>';
     if (S.fit.bolt && !S.fit.ok) h += '<div class="warn">' + esc(S.fit.src === 'table' ? 'Bolt pattern and hub bore came from the site table, which is by model, not by year.' : 'Bolt pattern and hub bore are not confirmed for this vehicle.') + ' Check them once, then confirm. Lugs per wheel: ' + lugCount() + '.<br><button class="btn" data-act="fitok" style="margin-top:8px">These are right for this vehicle</button></div>';
     else h += '<div class="m">' + esc(S.fit.bolt ? 'Bolt pattern and hub bore confirmed by you for this vehicle.' : src) + ' Lugs per wheel: ' + lugCount() + '.</div>';
     h += '<h2>2 · Tire sizes</h2><div class="row">' + field('Door sticker', 'sticker', S.sticker || '', 'type the size') + field('On it now', 'onNow', S.onNow || '', 'if different') + field('Spare', 'spare', S.spare || '', 'if listed') + '</div>';
+    var ms = modelSizes();
+    if (ms.length && (!st || S.sizeFrom)) h += '<div class="m">Factory sizes the site lists for a ' + esc([S.veh.make, S.veh.model].join(' ')) + ', by model only, not by year or trim. Ask which one is on the door:</div><div class="row">' + ms.map(function (z) { var pz = parseSize(z); return chip('<b>' + esc(z) + '</b>', !!(st && pz && st.text === pz.text), 'usesize', z); }).join('') + '</div>';
+    if (S.sizeFrom === 'model' && st) h += '<div class="warn">' + esc(st.text) + ' is from the site list for this model. Confirm it against the door sticker or the tire sidewall.</div>';
     if (S.sizeFrom === 'tech' && st) h += '<div class="warn">' + esc(st.text) + ' came from the /tech scan, which looks up the factory size. Check it against the door sticker.</div>';
     if (st && on && Math.abs(pct(on.h, st.h)) >= 0.5) h += '<div class="warn">What is on it now is ' + pctText(pct(on.h, st.h)) + '.</div>';
     h += st ? vSizes() : '<div class="m">Enter the door sticker tire size to see rim sizes and the tire sizes that fit.</div>';
@@ -631,8 +680,8 @@
     if (key.indexOf('fit.') === 0) rememberFit();
     save();
     clearTimeout(timer);
-    if (key === 'veh.make' || key === 'veh.model' || key === 'veh.year') timer = setTimeout(function () { lookupFit(); save(); render(); }, 700);
-    else if (key === 'sticker' || key === 'onNow' || key === 'spare') timer = setTimeout(function () { render(); if (S.dia && parseSize(S.sticker)) loadSizes(); }, 600);
+    if (key === 'veh.make' || key === 'veh.model' || key === 'veh.year') timer = setTimeout(function () { tidyVeh(); lookupFit(); save(); render(); }, 1000);
+    else if (key === 'sticker' || key === 'onNow' || key === 'spare') timer = setTimeout(function () { render(); if (!parseSize(S.sticker)) return; if (!S.dia) { R.autoFor = ''; if (followCartWheel()) return; } if (S.dia) loadSizes(); }, 600);
     else if (key.indexOf('fit.') === 0) timer = setTimeout(function () { render(); refreshSite(); }, 600);
     else if (key !== 'vin') timer = setTimeout(render, 400);
   }
@@ -644,6 +693,7 @@
     if (act === 'decode') return decodeVin();
     if (act === 'recent') return switchTo(val);
     if (act === 'fitok') { S.fit.ok = true; rememberFit(); save(); render(); refreshSite(); return; }
+    if (act === 'usesize') { S.sticker = val; S.sizeFrom = 'model'; R.sizes = null; R.autoFor = ''; save(); render(); if (!followCartWheel() && S.dia) loadSizes(); return; }
     if (act === 'dia') { S.dia = +val; S.tireSize = ''; save(); return loadSizes(); }
     if (act === 'wheels') return showWheels();
     if (act === 'tsize') return showTires(val);
@@ -654,7 +704,7 @@
     if (act === 'rmopt') S.options.splice(+val, 1);
     if (act === 'links') { save(); return makeLinks(); }
     if (act === 'copy') { var ta = document.getElementById('pcbText'); if (ta) { ta.select(); try { (navigator.clipboard && navigator.clipboard.writeText) ? await navigator.clipboard.writeText(ta.value) : document.execCommand('copy'); b.textContent = 'Copied'; } catch (err) { try { document.execCommand('copy'); b.textContent = 'Copied'; } catch (e4) {} } } return; }
-    if (act === 'clear') { stash(); S = fresh(); R.sizes = null; R.showing = ''; R.wheelSearch = R.tireSearch = false; refreshSite(); }     // the vehicle and its options stay under Recent vehicles
+    if (act === 'clear') { stash(); S = fresh(); R.sizes = null; R.showing = ''; R.autoFor = ''; R.wheelSearch = R.tireSearch = false; refreshSite(); }     // the vehicle and its options stay under Recent vehicles
     save(); render();
   }
   function stashSoon() { save(); stash(); }
