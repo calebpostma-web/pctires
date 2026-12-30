@@ -549,6 +549,7 @@
     var cw = cartWheel(); if (!cw) { R.autoFor = ''; return false; }
     var d = Math.round(Number(cw.diameter));
     if (!d || R.autoFor === cw.itemNumber) return false;
+    if (S.fit.bolt && !boltOk(cw)) return false;      // a wheel left in the cart from another vehicle does not steer this one
     R.autoFor = cw.itemNumber;
     if (S.dia === d && R.sizes) return false;
     if (S.dia !== d) { S.dia = d; S.tireSize = ''; save(); }
