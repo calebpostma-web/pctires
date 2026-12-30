@@ -626,7 +626,7 @@ var VD = {
 
 var OEM_SIZES = {
   // Honda
-  "Honda Civic":"215/55R17","Honda CR-V":"235/65R17","Honda Accord":"235/45R18",
+  "Honda Civic":"215/55R16","Honda CR-V":"235/65R17","Honda Accord":"235/45R18",
   "Honda Odyssey":"235/60R18","Honda Pilot":"245/60R18","Honda HR-V":"215/55R17",
   "Honda Passport":"245/60R18","Honda Ridgeline":"245/60R18",
   // Toyota
@@ -770,7 +770,7 @@ var OEM_SIZES = {
 var OEM_ALT_SIZES = {
   "Ford Transit Connect": ["215/50R17"],
   "Mercedes-Benz Sprinter 2500": ["235/65R16","245/70R17"],
-  "Honda Civic":          ["205/55R16","225/45R17"],
+  "Honda Civic":          ["215/50R17","235/40R18","205/55R16","225/45R17"],
   "Honda CR-V":           ["225/65R17","235/65R17"],
   "Honda Accord":         ["245/40R19","235/50R18"],
   "Honda Odyssey":        ["235/60R18","245/60R18"],

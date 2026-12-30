@@ -24,7 +24,7 @@
   var S = fill(load());
   var R = { sizes: null, busy: '', err: '', scans: null, showing: '', cartSig: '', autoFor: '', mine: false, wheelSearch: false, tireSearch: false };   // not persisted
 
-  function fresh() { return { vin: '', veh: { year: '', make: '', model: '', trim: '' }, fit: { bolt: '', bore: '', facW: '', facOff: '', src: '' }, sticker: '', onNow: '', spare: '', sizeFrom: '', dia: null, tireSize: '', finish: '', stockOnly: true, options: [], cust: { name: '', phone: '' } }; }
+  function fresh() { return { vin: '', veh: { year: '', make: '', model: '', trim: '' }, fit: { bolt: '', bore: '', facW: '', facOff: '', src: '' }, sticker: '', onNow: '', spare: '', sizeFrom: '', dia: null, tireSize: '', finish: '', season: 'all', stockOnly: true, options: [], cust: { name: '', phone: '' } }; }
   function fill(s) { var f = fresh(); s = s || {}; Object.keys(f).forEach(function (k) { if (s[k] === undefined || s[k] === null) s[k] = f[k]; }); return s; }
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
@@ -45,6 +45,39 @@
     if (!m) return null;
     var w = +m[1], a = +m[2], d = +m[3];
     return { w: w, a: a, d: d, h: d * 25.4 + 2 * w * a / 100, text: w + '/' + a + 'R' + d, li: m[4] ? +m[4] : null, sp: m[5] || '' };
+  }
+  // The rim widths a tire size is approved for. TDG's feed does not carry this, so it comes from the
+  // industry sizing rule: the measuring rim is a share of the section width that grows as the sidewall
+  // gets lower (70% at 75-series and up, 75% at 60 to 70, 80% at 50 to 55, 85% at 45, 90% at 40 and under),
+  // rounded to the half inch. Low-profile sizes may go half an inch narrower and an inch wider; taller
+  // sidewalls an inch either way. Tire makers differ by half an inch at the ends, so the ends say "check".
+  function rimRange(size) {
+    var raw = String(size || '').toUpperCase().replace(/\s+/g, '');
+    if (/^LT/.test(raw) || /R\d{2}(\.5)?LT/.test(raw)) return null;       // LT sizes follow their own table
+    var ps = parseSize(raw); if (!ps) return null;
+    var f = ps.a >= 75 ? 0.70 : ps.a >= 60 ? 0.75 : ps.a >= 50 ? 0.80 : ps.a >= 45 ? 0.85 : 0.90;
+    var m = Math.round(ps.w * f / 25.4 * 2) / 2, low = ps.a <= 45;
+    return { meas: m, min: m - (low ? 0.5 : 1), max: m + 1, low: low };
+  }
+  // ok = inside the range, edge = right at the end of it (or half an inch past on a tall sidewall), bad = outside.
+  function rimFit(size, width) {
+    var r = rimRange(size), w = num(width); if (!r || w == null) return null;
+    var txt = r.min + ' to ' + r.max + ' in';
+    if (w >= r.min && w <= r.max) return { level: (!r.low && (w === r.min || w === r.max)) ? 'edge' : 'ok', range: txt };
+    if (w === r.max + 0.5 || (!r.low && w === r.min - 0.5)) return { level: 'edge', range: txt };   // makers differ by half an inch at the wide end
+    return { level: 'bad', range: txt, narrow: w < r.min };
+  }
+  function rimFitText(size, width, what) {
+    var f = rimFit(size, width); if (!f) return null;
+    var ps = parseSize(size), name = ps ? ps.text : size;
+    if (f.level === 'ok') return { t: name + ' fits ' + what + ' (takes a ' + f.range + ' rim)', level: 'ok' };
+    if (f.level === 'edge') return { t: name + ' is at the edge for ' + what + ' (takes about a ' + f.range + ' rim). Check the tire maker\'s sheet', level: 'edge' };
+    return { t: name + ' does not fit ' + what + ': it takes a ' + f.range + ' rim, so this one is too ' + (f.narrow ? 'narrow' : 'wide'), level: 'bad' };
+  }
+  // The tire size to judge a wheel against: the one picked, else the vehicle's own size in that rim diameter.
+  function refSize(dia) {
+    var list = [S.tireSize, S.onNow, S.sticker, S.spare].map(parseSize).filter(function (z) { return z && z.d === dia; });
+    return list[0] ? list[0].text : '';
   }
   function pct(h, base) { return (h - base) / base * 100; }
   // Every height in the panel is compared with the door sticker size, and says so.
@@ -124,14 +157,14 @@
   }
   function lookupFit() {
     var m = mem()[vehKey()];
-    if (m) { S.fit = { bolt: m.bolt || '', bore: m.bore || '', facW: m.facW || '', facOff: m.facOff || '', src: 'saved', ok: !!m.ok }; return; }
+    if (m) { S.fit = { bolt: m.bolt || '', bore: m.bore || '', facW: m.facW || '', facOff: m.facOff || '', src: 'saved', ok: !!m.ok, tpms: m.tpms || '' }; return; }
     var t = null;
     try { var tk = tableKey(OEM_BOLT_PATTERNS); if (tk) t = OEM_BOLT_PATTERNS[tk]; } catch (e) {}
     S.fit = t ? { bolt: String(t.bolt || '').replace(/[×X]/g, 'x'), bore: t.bore || '', facW: '', facOff: '', src: 'table', ok: false } : { bolt: '', bore: '', facW: '', facOff: '', src: '', ok: false };
   }
   function rememberFit() {
-    if (!S.veh.make || !S.veh.model || !S.fit.bolt) return;
-    var m = mem(), k = vehKey(); m[k] = { bolt: S.fit.bolt, bore: S.fit.bore, facW: S.fit.facW, facOff: S.fit.facOff, ok: !!S.fit.ok, ts: Date.now() };
+    if (!S.veh.make || !S.veh.model || (!S.fit.bolt && !S.fit.tpms)) return;
+    var m = mem(), k = vehKey(); m[k] = { bolt: S.fit.bolt, bore: S.fit.bore, facW: S.fit.facW, facOff: S.fit.facOff, ok: !!S.fit.ok, tpms: S.fit.tpms || '', ts: Date.now() };
     try { localStorage.setItem(MEM, JSON.stringify(m)); } catch (e) {}
     if (S.fit.src !== 'table' || S.fit.ok) S.fit.src = 'saved';
     putFitSoon(k);
@@ -147,14 +180,14 @@
   function putFitSoon(k) {
     if (!window._ownerToken) return;
     clearTimeout(putTimers[k]);
-    putTimers[k] = setTimeout(function () { var f = mem()[k]; if (f && f.bolt) fitApi({ action: 'put', key: k, fit: f }).catch(function () {}); }, 1500);
+    putTimers[k] = setTimeout(function () { var f = mem()[k]; if (f && (f.bolt || f.tpms)) fitApi({ action: 'put', key: k, fit: f }).catch(function () {}); }, 1500);
   }
   // Two copies of one vehicle: the newer one wins field by field, and a blank never wipes out a value.
   function mergeFit(a, b) {
     var n = (a.ts || 0) >= (b.ts || 0) ? a : b, o = n === a ? b : a;
-    return { bolt: n.bolt || o.bolt || '', bore: n.bore || o.bore || '', facW: n.facW || o.facW || '', facOff: n.facOff || o.facOff || '', ok: !!(n.ok || (o.ok && (o.bolt || '') === (n.bolt || o.bolt || ''))), ts: Math.max(n.ts || 0, o.ts || 0) };
+    return { bolt: n.bolt || o.bolt || '', bore: n.bore || o.bore || '', facW: n.facW || o.facW || '', facOff: n.facOff || o.facOff || '', ok: !!(n.ok || (o.ok && (o.bolt || '') === (n.bolt || o.bolt || ''))), tpms: n.tpms || o.tpms || '', ts: Math.max(n.ts || 0, o.ts || 0) };
   }
-  function sameFit(a, b) { return a && b && a.bolt === b.bolt && a.bore === b.bore && a.facW === b.facW && a.facOff === b.facOff && !!a.ok === !!b.ok; }
+  function sameFit(a, b) { return a && b && a.bolt === b.bolt && a.bore === b.bore && a.facW === b.facW && a.facOff === b.facOff && !!a.ok === !!b.ok && (a.tpms || '') === (b.tpms || ''); }
   async function syncFit() {
     if (!window._ownerToken) return;
     try {
@@ -162,7 +195,7 @@
       var server = j.fits || {}, m = mem(), cur = vehKey(), before = JSON.stringify(m[cur] || null);
       Object.keys(server).forEach(function (k) { m[k] = m[k] ? mergeFit(m[k], server[k]) : server[k]; });
       Object.keys(m).forEach(function (k) {
-        if (!m[k] || !m[k].bolt || sameFit(m[k], server[k])) return;
+        if (!m[k] || (!m[k].bolt && !m[k].tpms) || sameFit(m[k], server[k])) return;
         if (!m[k].ts) m[k].ts = Date.now();
         fitApi({ action: 'put', key: k, fit: m[k] }).catch(function () {});
       });
@@ -249,6 +282,13 @@
   }
 
   // ── TDG: which tire sizes exist for this rim (same calls the catalogue makes) ──
+  var SEASONS = [['all', 'Any tire'], ['winter', 'Winter'], ['allweather', 'All-weather'], ['allseason', 'All-season'], ['summer', 'Summer']];
+  function seasonName() { var k = S.season || 'all', hit = SEASONS.filter(function (x) { return x[0] === k; })[0]; return hit ? hit[1] : 'Any tire'; }
+  function seasonOk(t) {
+    var k = S.season || 'all'; if (k === 'all') return true;
+    var z = String(t.season || '').toLowerCase().replace(/[\s-]/g, '');
+    return k === 'winter' ? z.indexOf('winter') >= 0 : k === 'allweather' ? z.indexOf('allweather') >= 0 : k === 'allseason' ? z.indexOf('allseason') >= 0 : z.indexOf('summer') >= 0;
+  }
   function rows(r) { return Array.isArray(r) ? r : (r && (r.data || r.products || r.items || r.results)) || []; }
   async function loadSizes() {
     var st = parseSize(S.sticker); if (!st || !S.dia) return;
@@ -262,11 +302,12 @@
       rows(pair[0]).forEach(function (p) {
         if (/wheel|rim/i.test(p.type || '')) return;
         var t = normaliseTire(p, inv[p.itemNumber]), ps = parseSize(t.size);
-        if (!ps) return;
+        if (!ps || !seasonOk(t)) return;
         count[ps.text] = count[ps.text] || { all: 0, stock: 0 };
         count[ps.text].all++; if (t.qtyAvailable >= 4) count[ps.text].stock++;
       });
       R.sizes = cands.map(function (c) { var k = count[c.text] || { all: 0, stock: 0 }; return Object.assign({}, c, k); }).filter(function (c) { return c.all > 0; });
+      R.sizesFor = S.season || 'all';
     } catch (e) { R.err = 'TDG size check failed: ' + (e.message || e); R.sizes = []; }
     R.busy = ''; save(); render();
   }
@@ -286,8 +327,16 @@
   async function showTires(size) {
     var p = (typeof parseRawSize === 'function') ? parseRawSize(size) : null; if (!p) return;
     hookSite();
-    S.tireSize = size; R.showing = size + ' tires'; R.tireSearch = true; R.mine = true; save(); render(); afterShow();
-    try { await runRawSizeSearch(p, 'builder'); } catch (e) { R.err = 'The site could not load tires: ' + (e.message || e); render(); }
+    S.tireSize = size; R.showing = size + ((S.season || 'all') === 'all' ? '' : ' ' + seasonName().toLowerCase()) + ' tires'; R.tireSearch = true; R.mine = true; save(); render(); afterShow();
+    try {
+      await runRawSizeSearch(p, 'builder');
+      // Carry the season choice onto the site's own filter buttons.
+      var k = S.season || 'all';
+      if (k !== 'all' && typeof filterTires === 'function') {
+        var btn = Array.prototype.filter.call(document.querySelectorAll('#tire-chips-row .chip'), function (b) { return String(b.getAttribute('onclick') || '').indexOf("'" + k + "'") >= 0; })[0];
+        if (btn) await filterTires(k, btn);
+      }
+    } catch (e) { R.err = 'The site could not load tires: ' + (e.message || e); render(); }
     R.mine = false;
   }
 
@@ -339,8 +388,9 @@
     var by = {}; allWheels.forEach(function (w) { by[w.itemNumber] = w; });
     Array.prototype.forEach.call(grid.querySelectorAll('.wheel-card'), function (card) {
       var w = by[cardItem(card)]; if (!w) return;
-      var v = verdict(w);
-      addNote(card, v.text + '. ' + stockText(w.qtyAvailable), v.level, '.wc-bolt');
+      var v = verdict(w), ref = refSize(Math.round(Number(w.diameter))), rf = ref ? rimFitText(ref, w.width, 'this ' + w.width + ' in width') : null;
+      var lvl = v.level === 'bad' ? 'bad' : (rf && rf.level === 'bad') ? 'bad' : (v.level === 'warn' || (rf && rf.level === 'edge')) ? 'warn' : 'good';
+      addNote(card, v.text + '. ' + (rf ? rf.t + '. ' : '') + stockText(w.qtyAvailable), lvl, '.wc-bolt');
     });
   }
   function noteTires() {
@@ -350,7 +400,8 @@
     Array.prototype.forEach.call(grid.querySelectorAll('.tire-card'), function (card) {
       var t = by[cardItem(card)], ps = t && parseSize(t.size); if (!ps) return;
       var low = st.li && +t.loadIndex && +t.loadIndex < st.li, p = pctText(pct(ps.h, st.h));
-      addNote(card, [p.charAt(0).toUpperCase() + p.slice(1), low ? 'load index ' + t.loadIndex + ' is below the sticker ' + st.li : '', stockText(t.qtyAvailable)].filter(Boolean).join(' · '), low ? 'bad' : '', '.tc-name');
+      var cw = cartWheel(), rf = (cw && Math.round(Number(cw.diameter)) === ps.d) ? rimFitText(t.size, cw.width, 'the ' + cw.width + ' in wheel in the cart') : (!cw && ps.d === st.d && num(S.fit.facW) != null) ? rimFitText(t.size, S.fit.facW, 'the factory ' + S.fit.facW + ' in rim') : null;
+      addNote(card, [p.charAt(0).toUpperCase() + p.slice(1), low ? 'load index ' + t.loadIndex + ' is below the sticker ' + st.li : '', rf ? rf.t : '', stockText(t.qtyAvailable)].filter(Boolean).join(' · '), (low || (rf && rf.level === 'bad')) ? 'bad' : (rf && rf.level === 'edge') ? 'warn' : '', '.tc-name');
     });
   }
   function dropStrip() { var el = document.getElementById('pcbStrip'); if (el) el.remove(); }
@@ -436,6 +487,8 @@
       if (st && ps) { var pt = pctText(pct(ps.h, st.h)); out.push({ t: pt.charAt(0).toUpperCase() + pt.slice(1), bad: Math.abs(pct(ps.h, st.h)) > 3 }); }
       if (st && st.li && +c.loadIndex && +c.loadIndex < st.li) out.push({ t: 'Load index ' + c.loadIndex + ' is below the door sticker ' + st.li, bad: true });
       var cw = theCart().filter(function (x) { return x.itemType === 'wheel'; })[0];
+      if (cw && ps && Math.round(Number(cw.diameter)) === ps.d) { var rf = rimFitText(c.size, cw.width, 'the ' + cw.width + ' in wheel in the cart'); if (rf) out.push({ t: 'Rim width: ' + rf.t, bad: rf.level === 'bad', warn: rf.level === 'edge', good: rf.level === 'ok' }); }
+      else if (!cw && ps && st && ps.d === st.d && num(S.fit.facW) != null) { var rf2 = rimFitText(c.size, S.fit.facW, 'the factory ' + S.fit.facW + ' in rim'); if (rf2) out.push({ t: 'Rim width: ' + rf2.t, bad: rf2.level === 'bad', warn: rf2.level === 'edge', good: rf2.level === 'ok' }); }
       if (cw && ps && Math.round(Number(cw.diameter)) !== ps.d) out.push({ t: 'This is a ' + ps.d + ' inch tire and the wheel in the cart is ' + Math.round(Number(cw.diameter)) + ' inch', bad: true });
     }
     return out;
@@ -479,6 +532,11 @@
   // A wheel in the cart settles the rim size, so the panel moves to it and lists the tire sizes for it.
   // Once per wheel, so tapping another rim size afterwards is not undone.
   function ringSize(c) { var wb = num(c.hubBore), bore = num(S.fit.bore); return (wb && bore) ? wb + ' to ' + bore : ''; }
+  // A vehicle with no sensors in the wheels answers the cart's TPMS question by itself.
+  function autoTpms() {
+    if (S.fit.tpms !== 'none' || typeof setWheelTpms !== 'function') return;
+    theCart().forEach(function (c) { if (c.itemType === 'wheel' && c.install && c.tpms !== true && c.tpms !== false) { try { setWheelTpms(c.itemNumber, false); } catch (e) {} } });
+  }
   function autoRings() {
     if (typeof setWheelRings !== 'function') return;
     theCart().forEach(function (c) {
@@ -503,14 +561,24 @@
     var st = parseSize(S.sticker); if (!st || !R.sizes || !R.sizes.length) return '';
     var named = [st, parseSize(S.spare), parseSize(S.onNow)].filter(function (z) { return z && z.d === S.dia; }).map(function (z) { return z.text; });
     var byStock = function (x, y) { return y.stock - x.stock; };
-    var b = R.sizes.filter(function (c) { return named.indexOf(c.text) >= 0 && c.stock > 0; })[0]
-      || R.sizes.filter(function (c) { return Math.abs(c.p) <= 1.5 && c.stock > 0; }).sort(byStock)[0]
-      || R.sizes.filter(function (c) { return c.stock > 0; }).sort(byStock)[0];
+    var cwb = cartWheel(), wOk = function (c) { if (!cwb || Math.round(Number(cwb.diameter)) !== S.dia) return true; var f = rimFit(c.text, cwb.width); return !f || f.level !== 'bad'; };
+    var pool = R.sizes.filter(wOk);
+    var b = pool.filter(function (c) { return named.indexOf(c.text) >= 0 && c.stock > 0; })[0]
+      || pool.filter(function (c) { return Math.abs(c.p) <= 1.5 && c.stock > 0; }).sort(byStock)[0]
+      || pool.filter(function (c) { return c.stock > 0; }).sort(byStock)[0];
     return b ? b.text : '';
   }
   function sizeChips() {
-    var best = bestSize();
-    return R.sizes.map(function (c) { return chip('<b>' + c.text + '</b> · ' + pctShort(c.p) + ' · ' + c.stock + (c.stock === 1 ? ' tire model' : ' tire models') + (c.text === best ? '<br><span style="color:#f5c518">Best match: closest size TDG stocks deep</span>' : ''), S.tireSize === c.text, 'tsize', c.text, 'full'); }).join('');
+    var best = bestSize(), cw = cartWheel(), onCart = cw && Math.round(Number(cw.diameter)) === S.dia;
+    var facOk = !onCart && num(S.fit.facW) != null && parseSize(S.sticker) && parseSize(S.sticker).d === S.dia;
+    return R.sizes.map(function (c) {
+      var rr = rimRange(c.text), line = rr ? 'Rim ' + rr.min + ' to ' + rr.max + ' in' : '', col = '#a8a8a8';
+      var f = onCart ? rimFit(c.text, cw.width) : facOk ? rimFit(c.text, S.fit.facW) : null, what = onCart ? 'your ' + cw.width + ' in wheel' : 'the factory ' + S.fit.facW + ' in rim';
+      if (f) { line += f.level === 'ok' ? ' · fits ' + what : f.level === 'edge' ? ' · at the edge for ' + what : ' · does not fit ' + what; col = f.level === 'ok' ? '#8fd9a8' : f.level === 'edge' ? '#ffd27a' : '#ffb4b4'; }
+      return chip('<b>' + c.text + '</b> · ' + pctShort(c.p) + ' · ' + c.stock + ((S.season || 'all') === 'all' ? '' : ' ' + seasonName().toLowerCase()) + (c.stock === 1 ? ' tire model' : ' tire models') +
+        (line ? '<br><span style="color:' + col + '">' + esc(line) + '</span>' : '') +
+        (c.text === best ? '<br><span style="color:#f5c518">Best match: closest size TDG stocks deep</span>' : ''), S.tireSize === c.text, 'tsize', c.text, 'full');
+    }).join('');
   }
   function cartSig() { return theCart().map(function (c) { return [c.itemNumber, c.qty, c.install ? 1 : 0, c.tpms, c.lugs ? 1 : 0, c.rings || ''].join(':'); }).join('|'); }
   function snapCart() {
@@ -618,6 +686,7 @@
       var isW = c.itemType === 'wheel', notes = itemNotes(c);
       h += '<div style="padding:0 0 10px"><div class="n">' + esc(c.qty + ' × ' + c.brand + ' ' + c.name) + '</div><div class="m">' + esc(isW ? [wheelSpec(c), c.finish, c.partNumber].filter(Boolean).join(' · ') : [c.size, (c.loadIndex || '') + (c.speed || '')].filter(Boolean).join(' · ')) + '</div>' +
         (isW ? '<div class="vd ' + verdict(c).level + '">' + esc(verdict(c).head) + '</div>' : '') + notes.map(function (n) { return '<div class="m' + (n.bad ? ' bad' : n.warn ? ' wrn' : n.good ? ' gd' : '') + '">' + esc(n.t) + '</div>'; }).join('') +
+        (isW && c.install && S.fit.tpms === 'none' ? '<div class="m' + (c.tpms === true ? ' bad' : '') + '" style="margin-top:6px">' + (c.tpms === true ? 'TPMS sensors are on this cart, but this vehicle is marked as having none in the wheels.' : 'No TPMS sensors needed: this vehicle has none in the wheels.') + '</div>' : '') +
         (isW && c.install ? '<div class="row" style="margin-top:6px">' + chip('TPMS sensors: ' + (c.tpms === true ? 'yes' : 'no'), c.tpms === true, 'tpms', c.itemNumber) + chip(lugCountOf(c) * c.qty + ' lug nuts: ' + (c.lugs ? 'yes' : 'no'), !!c.lugs, 'lugs', c.itemNumber) + '</div>' : '') +
         (isW && typeof setWheelRings === 'function' && (hubNote(c).rings || c.rings) ? '<div class="m" style="margin-top:8px">Hub rings' + (ringSize(c) ? ', ' + esc(ringSize(c)) : '') + '</div><div class="row">' + chip('None', !c.rings, 'rings', c.itemNumber + '|') + chip('Plastic', c.rings === 'plastic', 'rings', c.itemNumber + '|plastic') + chip('Aluminum', c.rings === 'aluminum', 'rings', c.itemNumber + '|aluminum') + '</div>' : '') + '</div>';
     });
@@ -670,7 +739,10 @@
     h += '<div class="row">' + field('Bolt pattern', 'fit.bolt', S.fit.bolt, 'not set') + field('Hub bore, mm', 'fit.bore', S.fit.bore, 'not set') + field('Factory rim width, in', 'fit.facW', S.fit.facW, 'not set') + field('Factory offset, mm', 'fit.facOff', S.fit.facOff, 'not set') + '</div>';
     if (S.fit.bolt && !S.fit.ok) h += '<div class="warn">' + esc(S.fit.src === 'table' ? 'Bolt pattern and hub bore came from the site table, which is by model, not by year.' : 'Bolt pattern and hub bore are not confirmed for this vehicle.') + ' Check them once, then confirm. Lugs per wheel: ' + lugCount() + '.<br><button class="btn" data-act="fitok" style="margin-top:8px">These are right for this vehicle</button></div>';
     else h += '<div class="m">' + esc(S.fit.bolt ? 'Bolt pattern and hub bore confirmed by you for this vehicle.' : src) + ' Lugs per wheel: ' + lugCount() + '.</div>';
+    if (S.veh.model) h += '<div class="m">TPMS on this vehicle</div><div class="row">' + chip('Sensors in the wheels', S.fit.tpms !== 'none', 'tpmsveh', '') + chip('No sensors (reads wheel speed)', S.fit.tpms === 'none', 'tpmsveh', 'none') + '</div>';
+    if (num(S.fit.facW) != null && st) { var fr = rimFitText(S.sticker, S.fit.facW, 'it'); h += '<div class="m">Factory wheel: ' + st.d + 'x' + esc(S.fit.facW) + (num(S.fit.facOff) != null ? ' ' + sgn(num(S.fit.facOff)) : '') + (S.fit.bolt ? ', ' + esc(S.fit.bolt) : '') + (S.fit.bore ? ', ' + esc(S.fit.bore) + ' mm bore' : '') + (fr ? '. ' + esc(fr.t) : '') + '.</div>'; }
     h += '<h2>2 · Tire sizes</h2><div class="row">' + field('Door sticker', 'sticker', S.sticker || '', 'type the size') + field('On it now', 'onNow', S.onNow || '', 'if different') + field('Spare', 'spare', S.spare || '', 'if listed') + '</div>';
+    h += '<div class="m" style="margin-top:4px">Tires to look for</div><div class="row">' + SEASONS.map(function (x) { return chip(x[1], (S.season || 'all') === x[0], 'season', x[0]); }).join('') + '</div>';
     var ms = modelSizes();
     if (ms.length && (!st || S.sizeFrom)) h += '<div class="m">Factory sizes the site lists for a ' + esc([S.veh.make, S.veh.model].join(' ')) + ', by model only, not by year or trim. Ask which one is on the door:</div><div class="row">' + ms.map(function (z) { var pz = parseSize(z); return chip('<b>' + esc(z) + '</b>', !!(st && pz && st.text === pz.text), 'usesize', z); }).join('') + '</div>';
     if (S.sizeFrom === 'model' && st) h += '<div class="warn">' + esc(st.text) + ' is from the site list for this model. Confirm it against the door sticker or the tire sidewall.</div>';
@@ -708,6 +780,8 @@
     if (act === 'decode') return decodeVin();
     if (act === 'recent') return switchTo(val);
     if (act === 'fitok') { S.fit.ok = true; rememberFit(); save(); render(); refreshSite(); return; }
+    if (act === 'season') { S.season = val || 'all'; R.sizes = null; save(); render(); if (S.dia && parseSize(S.sticker)) loadSizes(); return; }
+    if (act === 'tpmsveh') { S.fit.tpms = val === 'none' ? 'none' : ''; rememberFit(); save(); autoTpms(); render(); return; }
     if (act === 'usesize') { S.sticker = val; S.sizeFrom = 'model'; R.sizes = null; R.autoFor = ''; save(); render(); if (!followCartWheel() && S.dia) loadSizes(); return; }
     if (act === 'dia') { S.dia = +val; S.tireSize = ''; save(); return loadSizes(); }
     if (act === 'wheels') return showWheels();
@@ -743,7 +817,7 @@
     syncFit();
     if (!followCartWheel() && S.dia && parseSize(S.sticker) && !R.sizes) loadSizes();
     clearInterval(watch);
-    watch = setInterval(function () { if (!document.getElementById('pcb')) return clearInterval(watch); autoRings(); if (cartSig() !== R.cartSig) { if (!followCartWheel()) render(); } }, 800);
+    watch = setInterval(function () { if (!document.getElementById('pcb')) return clearInterval(watch); autoRings(); autoTpms(); if (cartSig() !== R.cartSig) { if (!followCartWheel()) render(); } }, 800);
   }
   function hide() {
     stash();
