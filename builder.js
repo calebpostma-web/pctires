@@ -232,7 +232,7 @@
       lookupFit();
       if (v.size) { S.sticker = v.size; S.sizeFrom = 'tech'; }
     }
-    R.sizes = null; R.err = ''; R.showing = ''; R.wheelSearch = R.tireSearch = false; save(); render(); refreshSite();
+    R.sizes = null; R.err = ''; R.showing = ''; R.autoFor = ''; R.wheelSearch = R.tireSearch = false; save(); render(); refreshSite();
     if (!S.veh.model && S.vin) decodeVin();
     else if (S.dia && parseSize(S.sticker)) loadSizes();
   }
@@ -670,7 +670,7 @@
     save();
     clearTimeout(timer);
     if (key === 'veh.make' || key === 'veh.model' || key === 'veh.year') timer = setTimeout(function () { lookupFit(); save(); render(); }, 1000);
-    else if (key === 'sticker' || key === 'onNow' || key === 'spare') timer = setTimeout(function () { render(); if (S.dia && parseSize(S.sticker)) loadSizes(); }, 600);
+    else if (key === 'sticker' || key === 'onNow' || key === 'spare') timer = setTimeout(function () { render(); if (!parseSize(S.sticker)) return; if (!S.dia) { R.autoFor = ''; if (followCartWheel()) return; } if (S.dia) loadSizes(); }, 600);
     else if (key.indexOf('fit.') === 0) timer = setTimeout(function () { render(); refreshSite(); }, 600);
     else if (key !== 'vin') timer = setTimeout(render, 400);
   }
@@ -682,7 +682,7 @@
     if (act === 'decode') return decodeVin();
     if (act === 'recent') return switchTo(val);
     if (act === 'fitok') { S.fit.ok = true; rememberFit(); save(); render(); refreshSite(); return; }
-    if (act === 'usesize') { S.sticker = val; S.sizeFrom = 'model'; R.sizes = null; save(); render(); if (S.dia) loadSizes(); return; }
+    if (act === 'usesize') { S.sticker = val; S.sizeFrom = 'model'; R.sizes = null; R.autoFor = ''; save(); render(); if (!followCartWheel() && S.dia) loadSizes(); return; }
     if (act === 'dia') { S.dia = +val; S.tireSize = ''; save(); return loadSizes(); }
     if (act === 'wheels') return showWheels();
     if (act === 'tsize') return showTires(val);
@@ -693,7 +693,7 @@
     if (act === 'rmopt') S.options.splice(+val, 1);
     if (act === 'links') { save(); return makeLinks(); }
     if (act === 'copy') { var ta = document.getElementById('pcbText'); if (ta) { ta.select(); try { (navigator.clipboard && navigator.clipboard.writeText) ? await navigator.clipboard.writeText(ta.value) : document.execCommand('copy'); b.textContent = 'Copied'; } catch (err) { try { document.execCommand('copy'); b.textContent = 'Copied'; } catch (e4) {} } } return; }
-    if (act === 'clear') { stash(); S = fresh(); R.sizes = null; R.showing = ''; R.wheelSearch = R.tireSearch = false; refreshSite(); }     // the vehicle and its options stay under Recent vehicles
+    if (act === 'clear') { stash(); S = fresh(); R.sizes = null; R.showing = ''; R.autoFor = ''; R.wheelSearch = R.tireSearch = false; refreshSite(); }     // the vehicle and its options stay under Recent vehicles
     save(); render();
   }
   function stashSoon() { save(); stash(); }
