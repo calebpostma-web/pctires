@@ -64,7 +64,10 @@
   function diaList() {
     var st = parseSize(S.sticker); if (!st) return [];
     var sp = parseSize(S.spare), on = parseSize(S.onNow);
-    var lo = Math.max(15, Math.min(st.d, sp ? sp.d : st.d) - 1), hi = Math.min(24, Math.max(st.d + 2, on ? on.d : 0));
+    // One size below the smallest factory rim, up to 22 inch (or bigger if that is what is on it or in the cart).
+    // The list must not depend on the "on it now" box being filled in: trucks go from a 17 to a 20 or 22 all the time.
+    var cw = theCart().filter(function (c) { return c.itemType === 'wheel'; })[0], cd = cw ? Math.round(Number(cw.diameter)) || 0 : 0;
+    var lo = Math.max(15, Math.min(st.d, sp ? sp.d : st.d, cd || 99) - 1), hi = Math.min(24, Math.max(Math.min(st.d + 5, 22), on ? on.d : 0, cd));
     var out = [];
     for (var d = lo; d <= hi; d++) out.push(d);
     return out;
@@ -465,7 +468,7 @@
     P + '.body{padding:14px;display:flex;flex-direction:column;gap:12px}' +
     P + 'h2{margin:10px 0 0;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#f5c518}' + P + '.card{background:#171717;border:1px solid #2c2c2c;border-radius:3px;padding:12px}' +
     P + 'input[type=text],' + P + 'input[type=tel]{width:100%;min-height:44px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;border-radius:3px;padding:8px 10px;font:inherit;font-size:16px}' +
-    P + 'label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#a8a8a8;flex:1 1 84px;min-width:0}' + P + '.row{display:flex;flex-wrap:wrap;gap:8px}' +
+    P + 'input::placeholder{color:#6a6a6a;font-style:italic;font-size:14px}' + P + 'label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#a8a8a8;flex:1 1 84px;min-width:0}' + P + '.row{display:flex;flex-wrap:wrap;gap:8px}' +
     P + 'button{font:inherit;cursor:pointer;border-radius:3px}' + P + '.btn{min-height:44px;padding:0 14px;background:#1d1d1d;color:#f0ece0;border:1px solid #3a3a3a;font-weight:600;font-size:15px}' + P + '.pri{background:#f5c518;color:#080808;border:none;font-weight:700;min-height:50px;font-size:16px;padding:0 14px}' + P + '.go{background:#19a957;color:#06170d;border:none;font-weight:700;min-height:50px;font-size:16px;padding:0 14px}' + P + 'button:disabled{opacity:.45;cursor:default}' +
     P + '.chip{min-height:44px;padding:6px 12px;background:#171717;color:#f0ece0;border:2px solid #2c2c2c;font-size:14px;text-align:left}' + P + '.chip.on{border-color:#f5c518;background:#221d08}' + P + '.chip.full{width:100%}' +
     P + '.m{font-size:13px;color:#a8a8a8}' + P + '.n{font-size:15px;font-weight:700}' + P + '.bad{color:#ffb4b4}' + P + '.wrn{color:#ffd27a}' + P + '.gd{color:#8fd9a8}' + P + '.vd{font-weight:700;font-size:14px;padding:6px 8px;margin:6px 0;border-left:3px solid #19a957;background:#12241a;color:#8fd9a8}' + P + '.vd.warn{border-left-color:#f5c518;background:#2a2010;color:#ffd27a}' + P + '.vd.bad{border-left-color:#ef4444;background:#2a1212;color:#ffb4b4}' +
@@ -568,10 +571,10 @@
     h += '<h2>1 · Vehicle</h2>' + vRecent();
     h += '<div class="row">' + field('VIN', 'vin', S.vin || '', '17 characters') + '<button class="btn" data-act="decode" style="align-self:flex-end">Decode</button></div>';
     h += '<div class="row">' + field('Year', 'veh.year', S.veh.year) + field('Make', 'veh.make', S.veh.make) + field('Model', 'veh.model', S.veh.model) + field('Trim', 'veh.trim', S.veh.trim) + '</div>';
-    h += '<div class="row">' + field('Bolt pattern', 'fit.bolt', S.fit.bolt, '6x139.7') + field('Hub bore, mm', 'fit.bore', S.fit.bore, '78.1') + field('Factory rim width, in', 'fit.facW', S.fit.facW, '8.5') + field('Factory offset, mm', 'fit.facOff', S.fit.facOff, '24') + '</div>';
+    h += '<div class="row">' + field('Bolt pattern', 'fit.bolt', S.fit.bolt, 'not set') + field('Hub bore, mm', 'fit.bore', S.fit.bore, 'not set') + field('Factory rim width, in', 'fit.facW', S.fit.facW, 'not set') + field('Factory offset, mm', 'fit.facOff', S.fit.facOff, 'not set') + '</div>';
     if (S.fit.bolt && !S.fit.ok) h += '<div class="warn">' + esc(S.fit.src === 'table' ? 'Bolt pattern and hub bore came from the site table, which is by model, not by year.' : 'Bolt pattern and hub bore are not confirmed for this vehicle.') + ' Check them once, then confirm. Lugs per wheel: ' + lugCount() + '.<br><button class="btn" data-act="fitok" style="margin-top:8px">These are right for this vehicle</button></div>';
     else h += '<div class="m">' + esc(S.fit.bolt ? 'Bolt pattern and hub bore confirmed by you for this vehicle.' : src) + ' Lugs per wheel: ' + lugCount() + '.</div>';
-    h += '<h2>2 · Tire sizes</h2><div class="row">' + field('Door sticker', 'sticker', S.sticker || '', '265/65R18 112T') + field('On it now', 'onNow', S.onNow || '', '285/45R22') + field('Spare', 'spare', S.spare || '', '265/70R17') + '</div>';
+    h += '<h2>2 · Tire sizes</h2><div class="row">' + field('Door sticker', 'sticker', S.sticker || '', 'type the size') + field('On it now', 'onNow', S.onNow || '', 'if different') + field('Spare', 'spare', S.spare || '', 'if listed') + '</div>';
     if (S.sizeFrom === 'tech' && st) h += '<div class="warn">' + esc(st.text) + ' came from the /tech scan, which looks up the factory size. Check it against the door sticker.</div>';
     if (st && on && Math.abs(pct(on.h, st.h)) >= 0.5) h += '<div class="warn">What is on it now is ' + pctText(pct(on.h, st.h)) + '.</div>';
     h += st ? vSizes() : '<div class="m">Enter the door sticker tire size to see rim sizes and the tire sizes that fit.</div>';
@@ -660,7 +663,7 @@
   }
   window.addEventListener('resize', function () { if (document.getElementById('pcb')) render(); });
   window.pcBuilderOpen = open;
-  window.__pcBuilderTest = { parseSize: parseSize, candidates: candidates, pct: pct, offsetGuide: function (w, o) { S.fit.facW = w; S.fit.facOff = o; return offsetGuide(); }, place: function (fit, w) { Object.assign(S.fit, fit); return place(w); } };
+  window.__pcBuilderTest = { diaList: function (st, on, sp) { S.sticker = st; S.onNow = on || ''; S.spare = sp || ''; return diaList(); }, parseSize: parseSize, candidates: candidates, pct: pct, offsetGuide: function (w, o) { S.fit.facW = w; S.fit.facOff = o; return offsetGuide(); }, place: function (fit, w) { Object.assign(S.fit, fit); return place(w); } };
   // Owner sign-in is restored after page load, so keep checking for a while, then lightly.
   var tries = 0, iv = setInterval(function () { ensureButton(); if (++tries > 40) { clearInterval(iv); setInterval(ensureButton, 5000); } }, 500);
 })();
