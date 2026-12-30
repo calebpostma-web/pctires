@@ -478,6 +478,15 @@
   function cartHasTire() { return theCart().some(function (c) { return c.itemType !== 'wheel'; }); }
   // A wheel in the cart settles the rim size, so the panel moves to it and lists the tire sizes for it.
   // Once per wheel, so tapping another rim size afterwards is not undone.
+  function ringSize(c) { var wb = num(c.hubBore), bore = num(S.fit.bore); return (wb && bore) ? wb + ' to ' + bore : ''; }
+  function autoRings() {
+    if (typeof setWheelRings !== 'function') return;
+    theCart().forEach(function (c) {
+      if (c.itemType !== 'wheel' || c.rings !== undefined) return;
+      var hn = hubNote(c);
+      if (hn.known && hn.rings) { try { setWheelRings(c.itemNumber, 'plastic', ringSize(c)); } catch (e) {} }
+    });
+  }
   function followCartWheel() {
     var cw = cartWheel(); if (!cw) { R.autoFor = ''; return false; }
     var d = Math.round(Number(cw.diameter));
@@ -503,11 +512,11 @@
     var best = bestSize();
     return R.sizes.map(function (c) { return chip('<b>' + c.text + '</b> · ' + pctShort(c.p) + ' · ' + c.stock + (c.stock === 1 ? ' tire model' : ' tire models') + (c.text === best ? '<br><span style="color:#f5c518">Best match: closest size TDG stocks deep</span>' : ''), S.tireSize === c.text, 'tsize', c.text, 'full'); }).join('');
   }
-  function cartSig() { return theCart().map(function (c) { return [c.itemNumber, c.qty, c.install ? 1 : 0, c.tpms, c.lugs ? 1 : 0].join(':'); }).join('|'); }
+  function cartSig() { return theCart().map(function (c) { return [c.itemNumber, c.qty, c.install ? 1 : 0, c.tpms, c.lugs ? 1 : 0, c.rings || ''].join(':'); }).join('|'); }
   function snapCart() {
     var t = cartTotals();
     return { total: t.total, items: theCart().map(function (c) {
-      return { itemNumber: c.itemNumber, qty: c.qty, install: !!c.install, itemType: c.itemType || 'tire', tpms: (c.tpms === true || c.tpms === false) ? c.tpms : null, lugs: !!c.lugs,
+      return { itemNumber: c.itemNumber, qty: c.qty, install: !!c.install, itemType: c.itemType || 'tire', tpms: (c.tpms === true || c.tpms === false) ? c.tpms : null, lugs: !!c.lugs, rings: (c.rings === 'plastic' || c.rings === 'aluminum') ? c.rings : '', ringSize: c.ringSize || '',
         brand: c.brand, name: c.name, size: c.itemType === 'wheel' ? wheelSpec(c) : (parseSize(c.size) || {}).text || c.size || '', finish: c.finish || '',
         notes: c.itemType === 'wheel' ? verdict(c).text : itemNotes(c).map(function (n) { return n.t; }).join('. ') };
     }) };
@@ -517,7 +526,7 @@
       return i.itemType === 'wheel' ? i.size.split('x')[0] + ' inch ' + i.brand + ' ' + i.name + (i.finish ? ' (' + i.finish + ')' : '') : i.brand + ' ' + i.name + ' ' + i.size;
     }).join(' with ');
   }
-  function optExtras(o) { var w = o.items.filter(function (i) { return i.itemType === 'wheel'; })[0]; return w ? (w.tpms === true ? ', TPMS' : '') + (w.lugs ? ', lug nuts' : '') : ''; }
+  function optExtras(o) { var w = o.items.filter(function (i) { return i.itemType === 'wheel'; })[0]; return w ? (w.tpms === true ? ', TPMS' : '') + (w.lugs ? ', lug nuts' : '') + (w.rings ? ', hub rings' : '') : ''; }
 
   // ── Quote links through the existing /quote endpoint ────────────
   async function makeLinks() {
@@ -528,7 +537,7 @@
       try {
         var res = await fetch('/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           ownerToken: window._ownerToken || '', appliedPromo: null, finalTotal: null,
-          cart: o.items.map(function (x) { return { itemNumber: x.itemNumber, qty: x.qty, install: x.install, itemType: x.itemType, tpms: x.tpms, lugs: x.lugs }; }),
+          cart: o.items.map(function (x) { return { itemNumber: x.itemNumber, qty: x.qty, install: x.install, itemType: x.itemType, tpms: x.tpms, lugs: x.lugs, rings: x.rings || '', ringSize: x.ringSize || '' }; }),
           customerName: S.cust.name || '', customerPhone: S.cust.phone || '', note: 'Option ' + LETTERS[i] + (vehName() ? ' for ' + vehName() : '') }) });
         var data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Quote creation failed');
@@ -609,7 +618,8 @@
       var isW = c.itemType === 'wheel', notes = itemNotes(c);
       h += '<div style="padding:0 0 10px"><div class="n">' + esc(c.qty + ' × ' + c.brand + ' ' + c.name) + '</div><div class="m">' + esc(isW ? [wheelSpec(c), c.finish, c.partNumber].filter(Boolean).join(' · ') : [c.size, (c.loadIndex || '') + (c.speed || '')].filter(Boolean).join(' · ')) + '</div>' +
         (isW ? '<div class="vd ' + verdict(c).level + '">' + esc(verdict(c).head) + '</div>' : '') + notes.map(function (n) { return '<div class="m' + (n.bad ? ' bad' : n.warn ? ' wrn' : n.good ? ' gd' : '') + '">' + esc(n.t) + '</div>'; }).join('') +
-        (isW && c.install ? '<div class="row" style="margin-top:6px">' + chip('TPMS sensors: ' + (c.tpms === true ? 'yes' : 'no'), c.tpms === true, 'tpms', c.itemNumber) + chip(lugCountOf(c) * c.qty + ' lug nuts: ' + (c.lugs ? 'yes' : 'no'), !!c.lugs, 'lugs', c.itemNumber) + '</div>' : '') + '</div>';
+        (isW && c.install ? '<div class="row" style="margin-top:6px">' + chip('TPMS sensors: ' + (c.tpms === true ? 'yes' : 'no'), c.tpms === true, 'tpms', c.itemNumber) + chip(lugCountOf(c) * c.qty + ' lug nuts: ' + (c.lugs ? 'yes' : 'no'), !!c.lugs, 'lugs', c.itemNumber) + '</div>' : '') +
+        (isW && typeof setWheelRings === 'function' && (hubNote(c).rings || c.rings) ? '<div class="m" style="margin-top:8px">Hub rings' + (ringSize(c) ? ', ' + esc(ringSize(c)) : '') + '</div><div class="row">' + chip('None', !c.rings, 'rings', c.itemNumber + '|') + chip('Plastic', c.rings === 'plastic', 'rings', c.itemNumber + '|plastic') + chip('Aluminum', c.rings === 'aluminum', 'rings', c.itemNumber + '|aluminum') + '</div>' : '') + '</div>';
     });
     t.lines.forEach(function (l) { h += '<div class="ln"><span class="m">' + esc(l.k) + '</span><span>' + money(l.v) + '</span></div>'; });
     h += '<div class="tot"><span>Customer pays, tax in</span><b>' + money(t.total) + '</b></div>';
@@ -703,6 +713,7 @@
     if (act === 'wheels') return showWheels();
     if (act === 'tsize') return showTires(val);
     if (act === 'tpms') { try { var cw = theCart().filter(function (c) { return c.itemNumber === val && c.itemType === 'wheel'; })[0]; if (cw) setWheelTpms(val, cw.tpms !== true); } catch (e1) {} }
+    if (act === 'rings') { try { var rp = val.split('|'), rc = theCart().filter(function (c) { return c.itemNumber === rp[0] && c.itemType === 'wheel'; })[0]; if (rc) setWheelRings(rp[0], rp[1], ringSize(rc) || undefined); } catch (e5) {} }
     if (act === 'lugs') { try { togWheelLugs(val); } catch (e2) {} }
     if (act === 'saveopt') { if (theCart().length && S.options.length < LETTERS.length) { S.options.push(snapCart()); stashSoon(); } }
     if (act === 'emptycart') { try { theCart().map(function (c) { return c.itemNumber; }).forEach(function (n) { removeFromCart(n); }); } catch (e3) {} }
@@ -732,7 +743,7 @@
     syncFit();
     if (!followCartWheel() && S.dia && parseSize(S.sticker) && !R.sizes) loadSizes();
     clearInterval(watch);
-    watch = setInterval(function () { if (!document.getElementById('pcb')) return clearInterval(watch); if (cartSig() !== R.cartSig) { if (!followCartWheel()) render(); } }, 800);
+    watch = setInterval(function () { if (!document.getElementById('pcb')) return clearInterval(watch); autoRings(); if (cartSig() !== R.cartSig) { if (!followCartWheel()) render(); } }, 800);
   }
   function hide() {
     stash();
