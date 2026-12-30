@@ -322,6 +322,11 @@
     if (!so || !so.value || so.value === 'default') filteredWheels.sort(function (a, b) { return retailPrice(a) - retailPrice(b); });
     var n = document.getElementById('wheelCount'); if (n) n.textContent = filteredWheels.length;
   }
+  // Stock is said in sets, not counts: what matters is whether four are there.
+  function stockText(q) {
+    q = Number(q) || 0;
+    return q >= 8 ? 'More than one set in stock' : q >= 4 ? 'One set in stock' : q > 0 ? 'Only ' + q + ' in stock, not a full set' : 'Out of stock';
+  }
   function cardItem(card) { var b = card.querySelector('.add-btn'), m = b && String(b.getAttribute('onclick') || '').match(/addToCart\('([^']+)'/); return m ? m[1] : null; }
   function addNote(card, text, level, anchorSel) {
     if (card.querySelector('.pcb-fit')) return;
@@ -335,7 +340,7 @@
     Array.prototype.forEach.call(grid.querySelectorAll('.wheel-card'), function (card) {
       var w = by[cardItem(card)]; if (!w) return;
       var v = verdict(w);
-      addNote(card, v.text + '. ' + w.qtyAvailable + ' in stock', v.level, '.wc-bolt');
+      addNote(card, v.text + '. ' + stockText(w.qtyAvailable), v.level, '.wc-bolt');
     });
   }
   function noteTires() {
@@ -345,7 +350,7 @@
     Array.prototype.forEach.call(grid.querySelectorAll('.tire-card'), function (card) {
       var t = by[cardItem(card)], ps = t && parseSize(t.size); if (!ps) return;
       var low = st.li && +t.loadIndex && +t.loadIndex < st.li, p = pctText(pct(ps.h, st.h));
-      addNote(card, [p.charAt(0).toUpperCase() + p.slice(1), low ? 'load index ' + t.loadIndex + ' is below the sticker ' + st.li : '', t.qtyAvailable + ' in stock'].filter(Boolean).join(' · '), low ? 'bad' : '', '.tc-name');
+      addNote(card, [p.charAt(0).toUpperCase() + p.slice(1), low ? 'load index ' + t.loadIndex + ' is below the sticker ' + st.li : '', stockText(t.qtyAvailable)].filter(Boolean).join(' · '), low ? 'bad' : '', '.tc-name');
     });
   }
   function dropStrip() { var el = document.getElementById('pcbStrip'); if (el) el.remove(); }
@@ -496,7 +501,7 @@
   }
   function sizeChips() {
     var best = bestSize();
-    return R.sizes.map(function (c) { return chip('<b>' + c.text + '</b> · ' + pctShort(c.p) + ' · ' + c.stock + ' in stock' + (c.text === best ? '<br><span style="color:#f5c518">Best match: closest size TDG stocks deep</span>' : ''), S.tireSize === c.text, 'tsize', c.text, 'full'); }).join('');
+    return R.sizes.map(function (c) { return chip('<b>' + c.text + '</b> · ' + pctShort(c.p) + ' · ' + c.stock + (c.stock === 1 ? ' tire model' : ' tire models') + (c.text === best ? '<br><span style="color:#f5c518">Best match: closest size TDG stocks deep</span>' : ''), S.tireSize === c.text, 'tsize', c.text, 'full'); }).join('');
   }
   function cartSig() { return theCart().map(function (c) { return [c.itemNumber, c.qty, c.install ? 1 : 0, c.tpms, c.lugs ? 1 : 0].join(':'); }).join('|'); }
   function snapCart() {
@@ -582,7 +587,7 @@
     else if (!R.sizes.length) h += '<div class="warn">TDG has no tires within 3% of the sticker height in this rim size.</div>';
     else {
       var cw = cartWheel(), forCart = cw && Math.round(Number(cw.diameter)) === S.dia;
-      h += '<div class="m">' + (forCart ? 'Tire sizes for the ' + esc(wheelSpec(cw).split(' ')[0]) + ' wheel in your cart.' : 'Tire sizes for a ' + S.dia + ' inch rim.') + ' Height is compared with the door sticker size, ' + esc(st.text) + '. Stock is how many tire models TDG has a full set of. Tap a size to show those tires on the site.</div>';
+      h += '<div class="m">' + (forCart ? 'Tire sizes for the ' + esc(wheelSpec(cw).split(' ')[0]) + ' wheel in your cart.' : 'Tire sizes for a ' + S.dia + ' inch rim.') + ' Height is compared with the door sticker size, ' + esc(st.text) + '. The count is how many tire models TDG has a full set of. Tap a size to show those tires on the site.</div>';
       h += sizeChips();
     }
     h += '<button class="pri" data-act="wheels"' + (S.fit.bolt ? '' : ' disabled') + '>Show ' + S.dia + ' inch wheels on the site</button>';
