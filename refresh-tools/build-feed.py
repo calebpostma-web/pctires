@@ -72,7 +72,7 @@ for line in open('feed-src.txt', encoding='utf-8'):
     disp_size = size[1:] if size.startswith('P') and size[1:4].isdigit() else size
     title = '%s %s %s %s%s %s Tire' % (brand, model, disp_size, load, speed, season)
     desc = ('%s %s %s tire, size %s, load index %s, speed rating %s. New tire with full manufacturer warranty. '
-            'Sold by PC Tires in Chatham-Kent, Ontario with local installation for $25 per tire.') % (
+            'Sold by PC Tires in Chatham-Kent, Ontario with local installation from $25 per tire.') % (
             brand, model, season.lower(), disp_size, load, speed)
     # The landing page MUST be the per-SKU page, not the shared model page.
     # /product?id=<id> is served by functions/product.js, which reads this same feed
