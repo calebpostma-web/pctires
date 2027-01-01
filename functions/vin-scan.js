@@ -1,4 +1,3 @@
-import { aiTest, aiText, aiInfo } from './ai-test-core.js';   // TEMPORARY: see ai-test-core.js
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -10,7 +9,6 @@ export async function onRequestPost(context) {
 
   try {
     const body = await request.json();
-    const T = await aiTest(body, env);   // null unless a test model was asked for
 
     // Support both single image (legacy) and multiple images
     let images = body.images;
@@ -74,15 +72,14 @@ If you cannot find a VIN, respond with: {"vin":null}`;
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: T ? T.model : 'claude-opus-4-5',
+        model: 'claude-opus-4-5',
         max_tokens: 200,
-        ...(T ? T.extra : {}),
         messages: [{ role: 'user', content }],
       }),
     });
 
     const data = await anthropicRes.json();
-    const rawText = (T ? aiText(data) : (data.content?.[0]?.text || '')).trim();
+    const rawText = (data.content?.[0]?.text || '').trim();
 
     let vin = null;
     let tireSize = null;
@@ -97,7 +94,7 @@ If you cannot find a VIN, respond with: {"vin":null}`;
       vin = clean.length === 17 ? clean : null;
     }
 
-    return new Response(JSON.stringify({ vin, tireSize: tireSize || null, ...(T ? { _test: aiInfo(T, anthropicRes, data) } : {}) }), {
+    return new Response(JSON.stringify({ vin, tireSize: tireSize || null }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
 
