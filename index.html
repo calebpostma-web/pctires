@@ -1263,10 +1263,9 @@ footer{background:var(--dark);border-top:1px solid var(--border);padding:48px 40
 </style>
 <script src="https://js.stripe.com/v3/" defer></script>
 <script src="/promo-codes.js" defer></script>
-<script src="/vehicle-db.js?v=2" defer></script>
+<script src="/vehicle-db.js" defer></script>
 <script src="/service-pricing.js" defer></script>
 <script src="/booking-blocks.js" defer></script>
-<script src="/builder.js?v=9" defer></script>
 <style id="pc-callfirst-css">
 /* ===== Mobile call-first layer (added 2026-06) ===== */
 /* mobile-only: desktop stays Caleb's quoting tool, untouched */
@@ -2769,8 +2768,6 @@ const TDG = {
   WHEEL_REMOUNT:   40,   // per wheel: dismount existing tires, remount & balance on new wheels
   TPMS_SENSOR:     59.99, // per wheel: new TPMS sensor, installed + programmed (shop stock, not TDG)
   LUG_NUT:         4.99,  // per nut: new lug nut (shop stock, not TDG); count = lugs per wheel x wheels
-  HUB_RINGS_PLASTIC:  29.99, // per set of 4: plastic hub-centric rings (ordered from TDG by hand, like lug nuts)
-  HUB_RINGS_ALUMINUM: 39.99, // per set of 4: aluminum hub-centric rings
   MARKUP:          1.35,
   MEMBER_DISCOUNT: 0.10,
   MIN_MARGIN:      25,   // minimum dollars kept per tire/wheel, survives member discount (was 20 → 25 Aug 8 2026)
@@ -4858,8 +4855,7 @@ function installPriceEach(item){
 }
 
 // -- Wheel accessories (TPMS sensors, lug nuts) + single-charge install --------
-// Accessories ride on the wheel cart line (c.tpms: true|false|null, c.lugs: bool,
-// c.rings: 'plastic'|'aluminum'|'' with c.ringSize like "87.1 to 78.1" when known),
+// Accessories ride on the wheel cart line (c.tpms: true|false|null, c.lugs: bool),
 // are shop stock (never sent to TDG), and flow to checkout/order/invoice through
 // the add-on total so every downstream email, invoice and reader line picks them up.
 function wheelLugCount(w) {
@@ -4876,7 +4872,6 @@ function wheelAccLines() {
     if (c.itemType !== 'wheel') return;
     if (c.install && c.tpms === true) out.push({ label: c.qty + '× TPMS sensor (new, programmed)', amount: Math.round(TDG.TPMS_SENSOR * c.qty * 100) / 100 });
     if (c.lugs) { const n = wheelLugCount(c) * c.qty; out.push({ label: n + '× lug nut (new)', amount: Math.round(TDG.LUG_NUT * n * 100) / 100 }); }
-    if (c.rings === 'plastic' || c.rings === 'aluminum') { const sets = Math.max(1, Math.ceil(c.qty / 4)); out.push({ label: 'Hub rings, ' + c.rings + (c.ringSize ? ', ' + c.ringSize : '') + (sets > 1 ? ' (' + sets + ' sets)' : ''), amount: Math.round(hubRingPrice(c.rings) * sets * 100) / 100 }); }
   });
   return out;
 }
@@ -4916,18 +4911,6 @@ function setWheelTpms(itemNumber, val) {
   saveCartToStorage();
   renderCart();
 }
-// Hub rings centre a wheel whose bore is bigger than the vehicle's hub. One flat price per set of 4.
-function hubRingPrice(kind) { return kind === 'aluminum' ? TDG.HUB_RINGS_ALUMINUM : TDG.HUB_RINGS_PLASTIC; }
-// kind: 'plastic' | 'aluminum' | '' (none). size is optional, e.g. "87.1 to 78.1"; left as it was when not given.
-function setWheelRings(itemNumber, kind, size) {
-  if (quoteLockBlocked()) return;
-  const item = cart.find(c => c.itemNumber === itemNumber && c.itemType === 'wheel');
-  if (!item) return;
-  item.rings = (kind === 'plastic' || kind === 'aluminum') ? kind : '';
-  if (typeof size === 'string') item.ringSize = size.slice(0, 24);
-  saveCartToStorage();
-  renderCart();
-}
 function togWheelLugs(itemNumber) {
   if (quoteLockBlocked()) return;
   const item = cart.find(c => c.itemNumber === itemNumber && c.itemType === 'wheel');
@@ -4957,14 +4940,6 @@ function wheelAccHtml(item) {
     </div>`;
   }
   h += `<label style="display:flex;align-items:flex-start;gap:6px;margin-top:8px;cursor:pointer;font-size:12px;color:var(--light)"><input type="checkbox" ${item.lugs ? 'checked' : ''} onchange="togWheelLugs('${item.itemNumber}')" style="margin-top:2px"><span>Add new lug nuts <b>+$${(TDG.LUG_NUT * lugN).toFixed(2)}</b> <span style="color:var(--muted)">(${lugN} × $${TDG.LUG_NUT.toFixed(2)})</span><br><span style="color:var(--muted);font-size:10.5px">Steel and aftermarket wheels often need different nuts than your factory ones.</span></span></label>`;
-  const ringSets = Math.max(1, Math.ceil(item.qty / 4)), rk = (item.rings === 'plastic' || item.rings === 'aluminum') ? item.rings : '';
-  h += `<label style="display:block;margin-top:8px;font-size:12px;color:var(--light)">Hub rings${item.ringSize ? ' <span style="color:var(--muted)">(' + item.ringSize + ')</span>' : ''}
-    <select onchange="setWheelRings('${item.itemNumber}', this.value)" style="display:block;width:100%;margin-top:4px;padding:6px 8px;background:var(--raised);color:var(--white);border:1px solid ${rk ? 'var(--yellow)' : 'var(--border)'};border-radius:2px;font-family:inherit;font-size:12px">
-      <option value=""${rk ? '' : ' selected'}>No hub rings</option>
-      <option value="plastic"${rk === 'plastic' ? ' selected' : ''}>Plastic +$${(TDG.HUB_RINGS_PLASTIC * ringSets).toFixed(2)}</option>
-      <option value="aluminum"${rk === 'aluminum' ? ' selected' : ''}>Aluminum +$${(TDG.HUB_RINGS_ALUMINUM * ringSets).toFixed(2)}</option>
-    </select>
-    <span style="color:var(--muted);font-size:10.5px">Needed when the wheel's centre bore is bigger than your vehicle's hub, so the wheel sits centred. Not sure? Leave it and we check before install.</span></label>`;
   return h;
 }
 
@@ -5052,12 +5027,9 @@ function quoteLockBlocked() {
   return false;
 }
 function removeFromCart(itemNumber) { if (quoteLockBlocked()) return; cart = cart.filter(c => c.itemNumber !== itemNumber); updBadge(); renderCart(); }
-// A cart with both wheels and tires is one package, not a choice between sets, so it gets no
-// "Pick this set" buttons: tapping one would throw the other half of the package out.
-function cartIsComparison() { return cart.length > 1 && !(cart.some(c => c.itemType === 'wheel') && cart.some(c => c.itemType !== 'wheel')); }
 // Keep only the selected option in the cart — used when customer picks one option from a quote comparison
 function pickOnlyThis(itemNumber) {
-  if (quoteLockBlocked() || !cartIsComparison()) return;
+  if (quoteLockBlocked()) return;
   const picked = cart.find(c => c.itemNumber === itemNumber);
   if (!picked) return;
   cart = [picked];
@@ -5168,7 +5140,7 @@ function renderCart() {
         </div>
         <div class="ci-price">$${(item.price * item.qty + cartLineInstall(item)).toFixed(2)}</div>
         ${cartLineStateHtml(item)}
-        ${cartIsComparison() ? `<button class="ci-pick" onclick="pickOnlyThis('${item.itemNumber}')">Pick this set &rarr;</button>` : ''}
+        ${cart.length > 1 ? `<button class="ci-pick" onclick="pickOnlyThis('${item.itemNumber}')">Pick this set &rarr;</button>` : ''}
         <button class="ci-remove" onclick="removeFromCart('${item.itemNumber}')">Remove</button>
       </div>
     </div>`; }).join('');
@@ -8752,8 +8724,6 @@ async function createQuoteLink() {
     itemType: c.itemType || 'tire',
     tpms: (c.tpms === true || c.tpms === false) ? c.tpms : null,
     lugs: !!c.lugs,
-    rings: (c.rings === 'plastic' || c.rings === 'aluminum') ? c.rings : '',
-    ringSize: c.ringSize || '',
   }));
   try {
     const res = await fetch('/quote', {
@@ -9142,7 +9112,7 @@ function showQuoteBanner(quote) {
   const firstName = (quote.customerName || '').split(' ')[0] || 'there';
   const sub = quote.note
     ? '“' + quote.note + '”'
-    : (cartIsComparison()
+    : (cart.length > 1
         ? 'Tap “Pick this set” on the one you want.'
         : 'Your cart is loaded — check out when ready.');
   if (typeof showToast === 'function') showToast('Hi ' + firstName + ' — your PC Tires quote', sub);
@@ -9222,7 +9192,7 @@ async function fetchQuoteItems(quoteItems) {
         .forEach(p => {
           const wheel = normaliseWheel(p, invMap[p.itemNumber]);
           const q = quoteItems.find(x => x.itemNumber === wheel.itemNumber);
-          if (q) result.push(Object.assign({}, wheel, { price: retailPrice(wheel), qty: q.qty, install: !!q.install, itemType: 'wheel', tpms: (q.tpms === true || q.tpms === false) ? q.tpms : null, lugs: !!q.lugs, rings: (q.rings === 'plastic' || q.rings === 'aluminum') ? q.rings : '', ringSize: String(q.ringSize || '').slice(0, 24) }));
+          if (q) result.push(Object.assign({}, wheel, { price: retailPrice(wheel), qty: q.qty, install: !!q.install, itemType: 'wheel', tpms: (q.tpms === true || q.tpms === false) ? q.tpms : null, lugs: !!q.lugs }));
         });
     } catch(e) { console.warn('Quote wheel fetch failed:', e.message); }
   }
