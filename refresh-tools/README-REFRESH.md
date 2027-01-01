@@ -12,8 +12,8 @@ Caleb only runs the final push.
 - `generate.py` — builds all 16 model pages from `tdg-data.txt` (per-model copy is embedded in the script). Reads `feed-ids.txt` so every Buy button points at that size's `/p/<id>` page
 - `feed-ids.txt` — generated map `slug|size|load|speed|feed-id`; the handshake between the feed and the model pages. Not deployed, but keep it in the repo so a page rebuild without a feed rebuild is obvious
 - `build-local-feed.py` — builds `local-inventory-feed.txt` from `product-feed.txt`; store code argument: `11770934583290184135`
-- `tdg-data.txt` — page dataset: `#Brand|model-key|Season|Service` headers + `size|load|speed|qty|retail` rows (LAST REFRESH: 2026-12-01)
-- `feed-src.txt` — feed dataset: `model-key|size|load|speed|qty|retail|gtin|mpn|image-path` rows (LAST REFRESH: 2026-12-01)
+- `tdg-data.txt` — page dataset: `#Brand|model-key|Season|Service` headers + `size|load|speed|qty|retail` rows (LAST REFRESH: 2027-01-01)
+- `feed-src.txt` — feed dataset: `model-key|size|load|speed|qty|retail|gtin|mpn|image-path` rows (LAST REFRESH: 2027-01-01)
 
 ## Refresh procedure (Claude does steps 1-6, Caleb does step 7)
 
@@ -37,8 +37,14 @@ Caleb only runs the final push.
    **Extraction trick:** browser tool output truncates ~2.5KB; inject the dataset into the page DOM
    (`document.body.innerHTML = '<pre>' + text + '</pre>'` in chunks of ~26KB) and read with
    get_page_text, then navigate the tab back to pctires.ca.
+   **Since Jan 2027:** build each row with the site's own `normaliseTire(product, inventory)` then
+   `retailPrice(item)`. It strips TDG's digit code from the size and counts only shippable stock.
 3. **Update the two dataset files** (tdg-data.txt, feed-src.txt) and the `CHECKED`/`LASTMOD`
    date constants in generate.py.
+   Since Jan 2027 generate.py computes the "from" prices, price ranges, size counts and rim/width
+   ranges in the page copy from tdg-data.txt. Do not type dollar figures or size counts into the copy.
+   Install is worded "from $25" because checkout charges by rim size (TDG.INSTALL_LADDER in index.html);
+   the Goliath AT install FAQ lists the full ladder, so update it if the ladder changes.
 4. **Regenerate, IN THIS ORDER** — `build-feed.py` writes `feed-ids.txt`, which
    `generate.py` needs to point Buy buttons at the per-SKU pages:
    `python3 build-feed.py`, then `python3 generate.py` (16 pages), then
