@@ -345,7 +345,7 @@ function renderProduct(row, meta, origin) {
 
   const metaDesc = full + ' ' + size + (load ? ' ' + load + speed : '') +
     ' — $' + (price ? price.amount : '') + ' per tire at PC Tires in Chatham-Kent. ' +
-    'In stock, buy online, installed locally for $25 a tire.';
+    'In stock, buy online, installed locally from $25 a tire.';
 
   return `<!DOCTYPE html>
 <html lang="en-CA">
@@ -380,7 +380,7 @@ ${GTAG}
 <body>
 
 <div class="promo-strip">
-  <strong>In stock in Chatham-Kent:</strong> $${esc(price ? price.amount : '')}/tire + $25/tire local install. Call <code>519-397-4686</code>
+  <strong>In stock in Chatham-Kent:</strong> $${esc(price ? price.amount : '')}/tire + local install from $25/tire. Call <code>519-397-4686</code>
 </div>
 ${HEADER}
 <div class="wrap">
@@ -400,7 +400,7 @@ ${HEADER}
 
     <div class="pricebox">
       <div class="price">$${esc(price ? price.amount : '')}<span class="cur">${esc(price ? price.currency : 'CAD')}</span></div>
-      <div class="price-sub">per tire &middot; HST extra &middot; local install $25/tire</div>
+      <div class="price-sub">per tire &middot; HST extra &middot; local install from $25/tire</div>
       <div class="stock ${inStock ? 'in' : 'out'}">${inStock ? '&#10003; In stock &mdash; ships to our shop for install or pickup' : 'Currently out of stock &mdash; call for an ETA'}</div>
     </div>
 
@@ -408,7 +408,7 @@ ${HEADER}
       <a class="buy-btn" href="${esc(buyHref)}" rel="nofollow">Add to cart &rarr;</a>
       <a class="call-btn" href="tel:5193974686">519-397-4686</a>
     </div>
-    <p class="buy-note">Card, Apple&nbsp;Pay, Google&nbsp;Pay or Affirm at checkout. Tires ship to our Pain Court shop &mdash; book install for $25 a tire, or pick them up.</p>
+    <p class="buy-note">Card, Apple&nbsp;Pay, Google&nbsp;Pay or Affirm at checkout. Tires ship to our Pain Court shop &mdash; book install from $25 a tire (priced by rim size), or pick them up.</p>
 
     <table class="specs">
       <tr><th>Size</th><td>${esc(size)}</td></tr>
@@ -427,7 +427,7 @@ ${HEADER}
 <p>${esc(row.description)}</p>
 
 <div class="callout">
-  <strong>How buying works:</strong> order online and the tires ship to our shop at 7144 Grande River Line, Pain Court &mdash; minutes from Chatham. Book installation at $25 a tire (mounted, balanced, torqued to spec) or pick them up. Prices are per tire and HST is added at checkout.
+  <strong>How buying works:</strong> order online and the tires ship to our shop at 7144 Grande River Line, Pain Court &mdash; minutes from Chatham. Book installation from $25 a tire, priced by rim size (mounted, balanced, torqued to spec), or pick them up. Prices are per tire and HST is added at checkout.
 </div>
 
 <h2>Other sizes in this model</h2>
